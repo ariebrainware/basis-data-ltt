@@ -109,7 +109,7 @@ func initDB() (*gorm.DB, error) {
 func migrateAndSeed(db *gorm.DB) error {
 	applyDiseaseCodenameMigrationFix(db)
 
-	if err := db.AutoMigrate(&model.Patient{}, &model.Disease{}, &model.User{}, &model.Session{}, &model.Therapist{}, &model.Role{}, &model.Treatment{}, &model.Pricing{}, &model.Transaction{}, &model.PatientCode{}, &model.SecurityLog{}, &model.Item{}, &model.Employee{}, &model.EmployeeAttachment{}, &model.Expense{}); err != nil {
+	if err := db.AutoMigrate(&model.Patient{}, &model.Disease{}, &model.User{}, &model.Session{}, &model.Therapist{}, &model.Role{}, &model.Treatment{}, &model.Pricing{}, &model.Transaction{}, &model.PatientCode{}, &model.SecurityLog{}, &model.Item{}, &model.Employee{}, &model.EmployeeAttachment{}, &model.Expense{}, &model.Attendance{}, &model.Leave{}); err != nil {
 		return err
 	}
 
@@ -217,6 +217,7 @@ func registerAuthenticatedRoutes(r *gin.Engine, cfg *config.Config) {
 	registerTherapistRoutes(auth)
 	registerEmployeeRoutes(auth)
 	registerExpenseRoutes(auth)
+	registerHRRoutes(auth)
 
 	if cfg.AppEnv != "production" {
 		auth.GET("/debug/dbinfo", middleware.RequireRole(model.RoleAdmin), endpoint.DebugDBInfo)
@@ -321,6 +322,22 @@ func registerExpenseRoutes(auth *gin.RouterGroup) {
 	expense.GET("/:id", endpoint.GetExpenseInfo)
 	expense.PATCH("/:id", endpoint.UpdateExpense)
 	expense.DELETE("/:id", endpoint.DeleteExpense)
+}
+
+func registerHRRoutes(auth *gin.RouterGroup) {
+	attendance := auth.Group("/attendance")
+	attendance.Use(middleware.RequireRole(model.RoleAdmin))
+	attendance.GET("", endpoint.ListAttendance)
+	attendance.GET("/summary", endpoint.GetAttendanceSummary)
+	attendance.POST("/import", endpoint.ImportAttendance)
+
+	leave := auth.Group("/leave")
+	leave.Use(middleware.RequireRole(model.RoleAdmin))
+	leave.GET("", endpoint.ListLeaves)
+	leave.GET("/balance", endpoint.GetLeaveBalance)
+	leave.POST("", endpoint.CreateLeave)
+	leave.PATCH("/:id", endpoint.UpdateLeave)
+	leave.DELETE("/:id", endpoint.DeleteLeave)
 }
 
 func createServer(cfg *config.Config, handler http.Handler) *http.Server {

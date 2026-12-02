@@ -22,6 +22,235 @@ const docTemplate = `{
     "host": "{{.Host}}",
     "basePath": "{{.BasePath}}",
     "paths": {
+        "/attendance": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    },
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Daily attendance records within a date range, optionally for one employee",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Attendance"
+                ],
+                "summary": "List attendance records",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Start date (YYYY-MM-DD)",
+                        "name": "start_date",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "End date (YYYY-MM-DD)",
+                        "name": "end_date",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Employee ID",
+                        "name": "employee_id",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Attendance retrieved",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/util.APIResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "type": "array",
+                                            "items": {
+                                                "$ref": "#/definitions/model.Attendance"
+                                            }
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid query parameters",
+                        "schema": {
+                            "$ref": "#/definitions/util.APIResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/util.APIResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Server error",
+                        "schema": {
+                            "$ref": "#/definitions/util.APIResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/attendance/import": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    },
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Replace attendance for matched employees within [start_date, end_date] with the punches parsed from the fingerprint machine export. Fingerprint IDs not linked to an employee are skipped and reported.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Attendance"
+                ],
+                "summary": "Import fingerprint attendance",
+                "parameters": [
+                    {
+                        "description": "Parsed attendance records",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/model.ImportAttendanceRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Attendance imported",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/util.APIResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/model.ImportAttendanceResult"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid payload",
+                        "schema": {
+                            "$ref": "#/definitions/util.APIResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/util.APIResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Server error",
+                        "schema": {
+                            "$ref": "#/definitions/util.APIResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/attendance/summary": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    },
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Per-employee recap (present, late, early leave, incomplete punches, hours, leave and absent days) for a period, judged against the global work schedule",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Attendance"
+                ],
+                "summary": "Attendance recap",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Start date (YYYY-MM-DD)",
+                        "name": "start_date",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "End date (YYYY-MM-DD)",
+                        "name": "end_date",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Attendance summary retrieved",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/util.APIResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/model.AttendanceSummaryResponse"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid query parameters",
+                        "schema": {
+                            "$ref": "#/definitions/util.APIResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/util.APIResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Server error",
+                        "schema": {
+                            "$ref": "#/definitions/util.APIResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/disease": {
             "get": {
                 "security": [
@@ -1778,6 +2007,390 @@ const docTemplate = `{
                     },
                     "401": {
                         "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/util.APIResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Server error",
+                        "schema": {
+                            "$ref": "#/definitions/util.APIResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/leave": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    },
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Leaves with employee names, filtered by employee, type and an overlapping date range",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Leave"
+                ],
+                "summary": "List leaves",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Employee ID",
+                        "name": "employee_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "annual, sick or unpaid",
+                        "name": "type",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Leaves ending on or after this date (YYYY-MM-DD)",
+                        "name": "start_date",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Leaves starting on or before this date (YYYY-MM-DD)",
+                        "name": "end_date",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "default": 100,
+                        "description": "Limit",
+                        "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "default": 0,
+                        "description": "Offset",
+                        "name": "offset",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Leaves retrieved",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/util.APIResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "type": "array",
+                                            "items": {
+                                                "$ref": "#/definitions/model.LeaveWithEmployee"
+                                            }
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid query parameters",
+                        "schema": {
+                            "$ref": "#/definitions/util.APIResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/util.APIResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Server error",
+                        "schema": {
+                            "$ref": "#/definitions/util.APIResponse"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    },
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Record annual, sick or unpaid leave. Days are counted on scheduled work days. Annual leave requires 12 months of service and is limited to 12 days per year.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Leave"
+                ],
+                "summary": "Record a leave",
+                "parameters": [
+                    {
+                        "description": "Leave",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/model.CreateLeaveRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Leave created",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/util.APIResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/model.Leave"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid request or rule violated",
+                        "schema": {
+                            "$ref": "#/definitions/util.APIResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/util.APIResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Server error",
+                        "schema": {
+                            "$ref": "#/definitions/util.APIResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/leave/balance": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    },
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Annual leave quota, used and remaining days per employee for a year, plus sick and unpaid days taken",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Leave"
+                ],
+                "summary": "Annual leave balance",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Year (defaults to the current year)",
+                        "name": "year",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Employee ID",
+                        "name": "employee_id",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Leave balance retrieved",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/util.APIResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "type": "array",
+                                            "items": {
+                                                "$ref": "#/definitions/model.LeaveBalance"
+                                            }
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid query parameters",
+                        "schema": {
+                            "$ref": "#/definitions/util.APIResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/util.APIResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Server error",
+                        "schema": {
+                            "$ref": "#/definitions/util.APIResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/leave/{id}": {
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    },
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Soft delete a leave, returning its days to the balance",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Leave"
+                ],
+                "summary": "Delete a leave",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Leave ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Leave deleted",
+                        "schema": {
+                            "$ref": "#/definitions/util.APIResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/util.APIResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Leave not found",
+                        "schema": {
+                            "$ref": "#/definitions/util.APIResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Server error",
+                        "schema": {
+                            "$ref": "#/definitions/util.APIResponse"
+                        }
+                    }
+                }
+            },
+            "patch": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    },
+                    {
+                        "SessionToken": []
+                    }
+                ],
+                "description": "Change a leave's type, dates or reason; the same rules as creation apply",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Leave"
+                ],
+                "summary": "Update a leave",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Leave ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Fields to change",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/model.UpdateLeaveRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Leave updated",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/util.APIResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/model.Leave"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid request or rule violated",
+                        "schema": {
+                            "$ref": "#/definitions/util.APIResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/util.APIResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Leave not found",
                         "schema": {
                             "$ref": "#/definitions/util.APIResponse"
                         }
@@ -4553,6 +5166,166 @@ const docTemplate = `{
                 }
             }
         },
+        "model.Attendance": {
+            "description": "Daily attendance record",
+            "type": "object",
+            "properties": {
+                "CreatedAt": {
+                    "type": "string"
+                },
+                "ID": {
+                    "type": "integer"
+                },
+                "UpdatedAt": {
+                    "type": "string"
+                },
+                "check_in": {
+                    "type": "string",
+                    "example": "08:00"
+                },
+                "check_out": {
+                    "type": "string",
+                    "example": "17:20"
+                },
+                "date": {
+                    "type": "string",
+                    "example": "2026-11-02"
+                },
+                "employee_id": {
+                    "type": "integer",
+                    "example": 1
+                },
+                "punches": {
+                    "description": "Punches holds every scan of the day as comma-separated HH:MM values, sorted ascending.",
+                    "type": "string",
+                    "example": "08:00,17:20"
+                },
+                "source": {
+                    "type": "string",
+                    "example": "fingerprint"
+                }
+            }
+        },
+        "model.AttendanceImportRecord": {
+            "description": "Attendance import row parsed from the fingerprint machine export",
+            "type": "object",
+            "required": [
+                "date",
+                "fingerprint_id",
+                "punches"
+            ],
+            "properties": {
+                "date": {
+                    "type": "string",
+                    "example": "2026-11-02"
+                },
+                "fingerprint_id": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "example": 3
+                },
+                "punches": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "model.AttendanceSummary": {
+            "description": "Per-employee attendance recap",
+            "type": "object",
+            "properties": {
+                "absent_days": {
+                    "type": "integer",
+                    "example": 1
+                },
+                "annual_leave_days": {
+                    "type": "integer",
+                    "example": 1
+                },
+                "early_leave_count": {
+                    "type": "integer",
+                    "example": 1
+                },
+                "early_leave_minutes": {
+                    "type": "integer",
+                    "example": 20
+                },
+                "employee_id": {
+                    "type": "integer",
+                    "example": 1
+                },
+                "fingerprint_id": {
+                    "type": "integer",
+                    "example": 3
+                },
+                "full_name": {
+                    "type": "string",
+                    "example": "Eric"
+                },
+                "incomplete_count": {
+                    "type": "integer",
+                    "example": 3
+                },
+                "late_count": {
+                    "type": "integer",
+                    "example": 2
+                },
+                "late_minutes": {
+                    "type": "integer",
+                    "example": 35
+                },
+                "position": {
+                    "type": "string",
+                    "example": "Terapis"
+                },
+                "present_days": {
+                    "type": "integer",
+                    "example": 24
+                },
+                "sick_leave_days": {
+                    "type": "integer",
+                    "example": 0
+                },
+                "unpaid_leave_days": {
+                    "type": "integer",
+                    "example": 0
+                },
+                "work_days": {
+                    "type": "integer",
+                    "example": 26
+                },
+                "work_minutes": {
+                    "type": "integer",
+                    "example": 12000
+                }
+            }
+        },
+        "model.AttendanceSummaryResponse": {
+            "description": "Attendance recap response",
+            "type": "object",
+            "properties": {
+                "employees": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/model.AttendanceSummary"
+                    }
+                },
+                "end_date": {
+                    "type": "string",
+                    "example": "2026-11-30"
+                },
+                "schedule": {
+                    "$ref": "#/definitions/model.WorkSchedule"
+                },
+                "start_date": {
+                    "type": "string",
+                    "example": "2026-11-01"
+                }
+            }
+        },
         "model.CategoryExpenseBreakdown": {
             "description": "Expense category aggregation",
             "type": "object",
@@ -4604,6 +5377,12 @@ const docTemplate = `{
                 "email": {
                     "type": "string",
                     "example": "john.doe@example.com"
+                },
+                "fingerprint_id": {
+                    "description": "FingerprintID optionally links the employee to a fingerprint machine user ID.",
+                    "type": "integer",
+                    "minimum": 1,
+                    "example": 3
                 },
                 "full_name": {
                     "type": "string",
@@ -4680,6 +5459,39 @@ const docTemplate = `{
                 }
             }
         },
+        "model.CreateLeaveRequest": {
+            "description": "Leave creation payload",
+            "type": "object",
+            "required": [
+                "employee_id",
+                "end_date",
+                "start_date",
+                "type"
+            ],
+            "properties": {
+                "employee_id": {
+                    "type": "integer",
+                    "example": 1
+                },
+                "end_date": {
+                    "type": "string",
+                    "example": "2026-11-11"
+                },
+                "reason": {
+                    "type": "string",
+                    "maxLength": 1000,
+                    "example": "Family event"
+                },
+                "start_date": {
+                    "type": "string",
+                    "example": "2026-11-10"
+                },
+                "type": {
+                    "type": "string",
+                    "example": "annual"
+                }
+            }
+        },
         "model.Disease": {
             "description": "Disease information",
             "type": "object",
@@ -4736,6 +5548,11 @@ const docTemplate = `{
                 "email": {
                     "type": "string",
                     "example": "john.doe@example.com"
+                },
+                "fingerprint_id": {
+                    "description": "FingerprintID is the employee's user ID on the fingerprint attendance machine.\nIt links rows of the machine's .xls export to this employee. Nil when not enrolled.",
+                    "type": "integer",
+                    "example": 3
                 },
                 "full_name": {
                     "type": "string",
@@ -4881,6 +5698,51 @@ const docTemplate = `{
                 }
             }
         },
+        "model.ImportAttendanceRequest": {
+            "description": "Attendance import payload",
+            "type": "object",
+            "required": [
+                "end_date",
+                "records",
+                "start_date"
+            ],
+            "properties": {
+                "end_date": {
+                    "type": "string",
+                    "example": "2026-11-30"
+                },
+                "records": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/model.AttendanceImportRecord"
+                    }
+                },
+                "start_date": {
+                    "type": "string",
+                    "example": "2026-11-01"
+                }
+            }
+        },
+        "model.ImportAttendanceResult": {
+            "description": "Attendance import result",
+            "type": "object",
+            "properties": {
+                "employees": {
+                    "type": "integer",
+                    "example": 9
+                },
+                "imported": {
+                    "type": "integer",
+                    "example": 240
+                },
+                "unmatched_fingerprint_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
+                }
+            }
+        },
         "model.Item": {
             "description": "Item information",
             "type": "object",
@@ -4905,6 +5767,142 @@ const docTemplate = `{
                 "quantity": {
                     "type": "integer",
                     "example": 100
+                },
+                "updatedAt": {
+                    "type": "string"
+                }
+            }
+        },
+        "model.Leave": {
+            "description": "Employee leave record",
+            "type": "object",
+            "properties": {
+                "createdAt": {
+                    "type": "string"
+                },
+                "days": {
+                    "description": "Days is the number of scheduled work days the leave covers.",
+                    "type": "integer",
+                    "example": 2
+                },
+                "deletedAt": {
+                    "$ref": "#/definitions/gorm.DeletedAt"
+                },
+                "employee_id": {
+                    "type": "integer",
+                    "example": 1
+                },
+                "end_date": {
+                    "type": "string",
+                    "example": "2026-11-11"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "reason": {
+                    "type": "string",
+                    "example": "Family event"
+                },
+                "start_date": {
+                    "type": "string",
+                    "example": "2026-11-10"
+                },
+                "type": {
+                    "type": "string",
+                    "example": "annual"
+                },
+                "updatedAt": {
+                    "type": "string"
+                }
+            }
+        },
+        "model.LeaveBalance": {
+            "description": "Annual leave balance",
+            "type": "object",
+            "properties": {
+                "eligible": {
+                    "type": "boolean",
+                    "example": true
+                },
+                "eligible_from": {
+                    "type": "string",
+                    "example": "2026-02-13"
+                },
+                "employee_id": {
+                    "type": "integer",
+                    "example": 1
+                },
+                "full_name": {
+                    "type": "string",
+                    "example": "Eric"
+                },
+                "quota": {
+                    "type": "integer",
+                    "example": 12
+                },
+                "remaining": {
+                    "type": "integer",
+                    "example": 9
+                },
+                "sick_days": {
+                    "type": "integer",
+                    "example": 1
+                },
+                "unpaid_days": {
+                    "type": "integer",
+                    "example": 0
+                },
+                "used": {
+                    "type": "integer",
+                    "example": 3
+                },
+                "year": {
+                    "type": "integer",
+                    "example": 2026
+                }
+            }
+        },
+        "model.LeaveWithEmployee": {
+            "description": "Leave record with employee name",
+            "type": "object",
+            "properties": {
+                "createdAt": {
+                    "type": "string"
+                },
+                "days": {
+                    "description": "Days is the number of scheduled work days the leave covers.",
+                    "type": "integer",
+                    "example": 2
+                },
+                "deletedAt": {
+                    "$ref": "#/definitions/gorm.DeletedAt"
+                },
+                "employee_id": {
+                    "type": "integer",
+                    "example": 1
+                },
+                "employee_name": {
+                    "type": "string",
+                    "example": "Eric"
+                },
+                "end_date": {
+                    "type": "string",
+                    "example": "2026-11-11"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "reason": {
+                    "type": "string",
+                    "example": "Family event"
+                },
+                "start_date": {
+                    "type": "string",
+                    "example": "2026-11-10"
+                },
+                "type": {
+                    "type": "string",
+                    "example": "annual"
                 },
                 "updatedAt": {
                     "type": "string"
@@ -5424,6 +6422,12 @@ const docTemplate = `{
                     "type": "string",
                     "example": "john.doe@example.com"
                 },
+                "fingerprint_id": {
+                    "description": "FingerprintID links the employee to a fingerprint machine user ID. Send 0 to unlink.",
+                    "type": "integer",
+                    "minimum": 0,
+                    "example": 3
+                },
                 "full_name": {
                     "type": "string",
                     "example": "John Doe"
@@ -5489,6 +6493,29 @@ const docTemplate = `{
                 "receipt_url": {
                     "type": "string",
                     "example": "https://example.com/receipts/rec-123.jpg"
+                }
+            }
+        },
+        "model.UpdateLeaveRequest": {
+            "description": "Leave update payload",
+            "type": "object",
+            "properties": {
+                "end_date": {
+                    "type": "string",
+                    "example": "2026-11-11"
+                },
+                "reason": {
+                    "type": "string",
+                    "maxLength": 1000,
+                    "example": "Flu"
+                },
+                "start_date": {
+                    "type": "string",
+                    "example": "2026-11-10"
+                },
+                "type": {
+                    "type": "string",
+                    "example": "sick"
                 }
             }
         },
@@ -5561,6 +6588,31 @@ const docTemplate = `{
                 "surgery_history": {
                     "type": "string",
                     "example": "Appendectomy 2020"
+                }
+            }
+        },
+        "model.WorkSchedule": {
+            "description": "Global work schedule",
+            "type": "object",
+            "properties": {
+                "end": {
+                    "type": "string",
+                    "example": "17:00"
+                },
+                "grace_minutes": {
+                    "type": "integer",
+                    "example": 15
+                },
+                "start": {
+                    "type": "string",
+                    "example": "08:00"
+                },
+                "work_days": {
+                    "description": "WorkDays uses Go's time.Weekday numbering: 0=Sunday ... 6=Saturday.",
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
                 }
             }
         },

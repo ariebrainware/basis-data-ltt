@@ -51,6 +51,36 @@ func normalizeEmployeeDate(raw string) (string, error) {
 // @Failure      401 {object} util.APIResponse "Unauthorized"
 // @Failure      500 {object} util.APIResponse "Server error"
 // @Router       /employee [post]
+// resolveFingerprintID validates a requested fingerprint machine ID for an employee.
+// It returns nil for 0 (unlink), rejects IDs held by another active employee, and
+// releases IDs still held by soft-deleted employees so they can be reused.
+func resolveFingerprintID(c *gin.Context, db *gorm.DB, requested int, employeeID uint) (*int, bool) {
+	if requested == 0 {
+		return nil, true
+	}
+	var holder model.Employee
+	err := db.Unscoped().Where("fingerprint_id = ? AND id <> ?", requested, employeeID).First(&holder).Error
+	if err == gorm.ErrRecordNotFound {
+		return &requested, true
+	}
+	if err != nil {
+		util.CallServerError(c, util.APIErrorParams{Msg: "Failed to check fingerprint ID", Err: err})
+		return nil, false
+	}
+	if !holder.DeletedAt.Valid {
+		util.CallUserError(c, util.APIErrorParams{
+			Msg: fmt.Sprintf("Fingerprint ID %d is already linked to %s", requested, holder.FullName),
+			Err: fmt.Errorf("duplicate fingerprint_id: %d", requested),
+		})
+		return nil, false
+	}
+	if err := db.Unscoped().Model(&holder).Update("fingerprint_id", nil).Error; err != nil {
+		util.CallServerError(c, util.APIErrorParams{Msg: "Failed to release fingerprint ID", Err: err})
+		return nil, false
+	}
+	return &requested, true
+}
+
 func CreateEmployee(c *gin.Context) {
 	var req model.CreateEmployeeRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -137,6 +167,13 @@ func CreateEmployee(c *gin.Context) {
 		BaseSalary:  req.BaseSalary,
 		LunchMoney:  req.LunchMoney,
 		BirthDate:   strings.TrimSpace(req.BirthDate),
+	}
+	if req.FingerprintID != nil {
+		fingerprintID, ok := resolveFingerprintID(c, db, *req.FingerprintID, 0)
+		if !ok {
+			return
+		}
+		employee.FingerprintID = fingerprintID
 	}
 
 	if err := db.Create(&employee).Error; err != nil {
@@ -292,7 +329,7 @@ func UpdateEmployee(c *gin.Context) {
 		})
 		return
 	}
-	if req.NIK == nil && req.FullName == nil && req.Gender == nil && req.Address == nil && req.Religion == nil && req.PhoneNumber == nil && req.Email == nil && req.JoinedDate == nil && req.Position == nil && req.BaseSalary == nil && req.LunchMoney == nil && req.BirthDate == nil {
+	if req.NIK == nil && req.FullName == nil && req.Gender == nil && req.Address == nil && req.Religion == nil && req.PhoneNumber == nil && req.Email == nil && req.JoinedDate == nil && req.Position == nil && req.BaseSalary == nil && req.LunchMoney == nil && req.BirthDate == nil && req.FingerprintID == nil {
 		util.CallUserError(c, util.APIErrorParams{Msg: "No fields to update", Err: fmt.Errorf("empty update payload")})
 		return
 	}
@@ -437,6 +474,13 @@ func UpdateEmployee(c *gin.Context) {
 	if req.BirthDate != nil {
 		// Optional field: an empty string clears it.
 		employee.BirthDate = strings.TrimSpace(*req.BirthDate)
+	}
+	if req.FingerprintID != nil {
+		fingerprintID, ok := resolveFingerprintID(c, db, *req.FingerprintID, employee.ID)
+		if !ok {
+			return
+		}
+		employee.FingerprintID = fingerprintID
 	}
 
 	if err := db.Save(&employee).Error; err != nil {

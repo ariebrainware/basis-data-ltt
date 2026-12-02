@@ -30,6 +30,8 @@ var EndpointTestModels = []interface{}{
 	&model.Employee{},
 	&model.EmployeeAttachment{},
 	&model.Expense{},
+	&model.Attendance{},
+	&model.Leave{},
 }
 
 // setupEndpointTestDB initializes a test database with all standard models migrated.

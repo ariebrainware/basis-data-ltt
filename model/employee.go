@@ -19,6 +19,9 @@ type Employee struct {
 	LunchMoney  int    `json:"lunch_money" gorm:"column:lunch_money;not null" example:"50000"`
 	// BirthDate is free text holding place and date of birth, e.g. "Medan, 20 Juli 2007".
 	BirthDate string `json:"birth_date" gorm:"column:birth_date;type:varchar(200)" example:"Medan, 20 Juli 2007"`
+	// FingerprintID is the employee's user ID on the fingerprint attendance machine.
+	// It links rows of the machine's .xls export to this employee. Nil when not enrolled.
+	FingerprintID *int `json:"fingerprint_id" gorm:"column:fingerprint_id;uniqueIndex" example:"3"`
 }
 
 // CreateEmployeeRequest represents the employee creation request body
@@ -36,6 +39,8 @@ type CreateEmployeeRequest struct {
 	BaseSalary  int    `json:"base_salary" binding:"required" example:"5000000"`
 	LunchMoney  int    `json:"lunch_money" binding:"required" example:"50000"`
 	BirthDate   string `json:"birth_date" binding:"omitempty,max=200" example:"Medan, 20 Juli 2007"`
+	// FingerprintID optionally links the employee to a fingerprint machine user ID.
+	FingerprintID *int `json:"fingerprint_id" binding:"omitempty,min=1" example:"3"`
 }
 
 // UpdateEmployeeRequest represents the employee update request body
@@ -53,4 +58,6 @@ type UpdateEmployeeRequest struct {
 	BaseSalary  *int    `json:"base_salary" example:"5000000"`
 	LunchMoney  *int    `json:"lunch_money" example:"50000"`
 	BirthDate   *string `json:"birth_date" binding:"omitempty,max=200" example:"Medan, 20 Juli 2007"`
+	// FingerprintID links the employee to a fingerprint machine user ID. Send 0 to unlink.
+	FingerprintID *int `json:"fingerprint_id" binding:"omitempty,min=0" example:"3"`
 }

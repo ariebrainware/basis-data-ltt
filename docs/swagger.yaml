@@ -280,6 +280,124 @@ definitions:
         description: Valid is true if Time is not NULL
         type: boolean
     type: object
+  model.Attendance:
+    description: Daily attendance record
+    properties:
+      CreatedAt:
+        type: string
+      ID:
+        type: integer
+      UpdatedAt:
+        type: string
+      check_in:
+        example: "08:00"
+        type: string
+      check_out:
+        example: "17:20"
+        type: string
+      date:
+        example: "2026-11-02"
+        type: string
+      employee_id:
+        example: 1
+        type: integer
+      punches:
+        description: Punches holds every scan of the day as comma-separated HH:MM
+          values, sorted ascending.
+        example: 08:00,17:20
+        type: string
+      source:
+        example: fingerprint
+        type: string
+    type: object
+  model.AttendanceImportRecord:
+    description: Attendance import row parsed from the fingerprint machine export
+    properties:
+      date:
+        example: "2026-11-02"
+        type: string
+      fingerprint_id:
+        example: 3
+        minimum: 1
+        type: integer
+      punches:
+        items:
+          type: string
+        minItems: 1
+        type: array
+    required:
+    - date
+    - fingerprint_id
+    - punches
+    type: object
+  model.AttendanceSummary:
+    description: Per-employee attendance recap
+    properties:
+      absent_days:
+        example: 1
+        type: integer
+      annual_leave_days:
+        example: 1
+        type: integer
+      early_leave_count:
+        example: 1
+        type: integer
+      early_leave_minutes:
+        example: 20
+        type: integer
+      employee_id:
+        example: 1
+        type: integer
+      fingerprint_id:
+        example: 3
+        type: integer
+      full_name:
+        example: Eric
+        type: string
+      incomplete_count:
+        example: 3
+        type: integer
+      late_count:
+        example: 2
+        type: integer
+      late_minutes:
+        example: 35
+        type: integer
+      position:
+        example: Terapis
+        type: string
+      present_days:
+        example: 24
+        type: integer
+      sick_leave_days:
+        example: 0
+        type: integer
+      unpaid_leave_days:
+        example: 0
+        type: integer
+      work_days:
+        example: 26
+        type: integer
+      work_minutes:
+        example: 12000
+        type: integer
+    type: object
+  model.AttendanceSummaryResponse:
+    description: Attendance recap response
+    properties:
+      employees:
+        items:
+          $ref: '#/definitions/model.AttendanceSummary'
+        type: array
+      end_date:
+        example: "2026-11-30"
+        type: string
+      schedule:
+        $ref: '#/definitions/model.WorkSchedule'
+      start_date:
+        example: "2026-11-01"
+        type: string
+    type: object
   model.CategoryExpenseBreakdown:
     description: Expense category aggregation
     properties:
@@ -309,6 +427,12 @@ definitions:
       email:
         example: john.doe@example.com
         type: string
+      fingerprint_id:
+        description: FingerprintID optionally links the employee to a fingerprint
+          machine user ID.
+        example: 3
+        minimum: 1
+        type: integer
       full_name:
         example: John Doe
         type: string
@@ -377,6 +501,31 @@ definitions:
     - expense_date
     - payment_method
     type: object
+  model.CreateLeaveRequest:
+    description: Leave creation payload
+    properties:
+      employee_id:
+        example: 1
+        type: integer
+      end_date:
+        example: "2026-11-11"
+        type: string
+      reason:
+        example: Family event
+        maxLength: 1000
+        type: string
+      start_date:
+        example: "2026-11-10"
+        type: string
+      type:
+        example: annual
+        type: string
+    required:
+    - employee_id
+    - end_date
+    - start_date
+    - type
+    type: object
   model.Disease:
     description: Disease information
     properties:
@@ -419,6 +568,12 @@ definitions:
       email:
         example: john.doe@example.com
         type: string
+      fingerprint_id:
+        description: |-
+          FingerprintID is the employee's user ID on the fingerprint attendance machine.
+          It links rows of the machine's .xls export to this employee. Nil when not enrolled.
+        example: 3
+        type: integer
       full_name:
         example: John Doe
         type: string
@@ -522,6 +677,38 @@ definitions:
         example: 12
         type: integer
     type: object
+  model.ImportAttendanceRequest:
+    description: Attendance import payload
+    properties:
+      end_date:
+        example: "2026-11-30"
+        type: string
+      records:
+        items:
+          $ref: '#/definitions/model.AttendanceImportRecord'
+        type: array
+      start_date:
+        example: "2026-11-01"
+        type: string
+    required:
+    - end_date
+    - records
+    - start_date
+    type: object
+  model.ImportAttendanceResult:
+    description: Attendance import result
+    properties:
+      employees:
+        example: 9
+        type: integer
+      imported:
+        example: 240
+        type: integer
+      unmatched_fingerprint_ids:
+        items:
+          type: integer
+        type: array
+    type: object
   model.Item:
     description: Item information
     properties:
@@ -540,6 +727,105 @@ definitions:
       quantity:
         example: 100
         type: integer
+      updatedAt:
+        type: string
+    type: object
+  model.Leave:
+    description: Employee leave record
+    properties:
+      createdAt:
+        type: string
+      days:
+        description: Days is the number of scheduled work days the leave covers.
+        example: 2
+        type: integer
+      deletedAt:
+        $ref: '#/definitions/gorm.DeletedAt'
+      employee_id:
+        example: 1
+        type: integer
+      end_date:
+        example: "2026-11-11"
+        type: string
+      id:
+        type: integer
+      reason:
+        example: Family event
+        type: string
+      start_date:
+        example: "2026-11-10"
+        type: string
+      type:
+        example: annual
+        type: string
+      updatedAt:
+        type: string
+    type: object
+  model.LeaveBalance:
+    description: Annual leave balance
+    properties:
+      eligible:
+        example: true
+        type: boolean
+      eligible_from:
+        example: "2026-02-13"
+        type: string
+      employee_id:
+        example: 1
+        type: integer
+      full_name:
+        example: Eric
+        type: string
+      quota:
+        example: 12
+        type: integer
+      remaining:
+        example: 9
+        type: integer
+      sick_days:
+        example: 1
+        type: integer
+      unpaid_days:
+        example: 0
+        type: integer
+      used:
+        example: 3
+        type: integer
+      year:
+        example: 2026
+        type: integer
+    type: object
+  model.LeaveWithEmployee:
+    description: Leave record with employee name
+    properties:
+      createdAt:
+        type: string
+      days:
+        description: Days is the number of scheduled work days the leave covers.
+        example: 2
+        type: integer
+      deletedAt:
+        $ref: '#/definitions/gorm.DeletedAt'
+      employee_id:
+        example: 1
+        type: integer
+      employee_name:
+        example: Eric
+        type: string
+      end_date:
+        example: "2026-11-11"
+        type: string
+      id:
+        type: integer
+      reason:
+        example: Family event
+        type: string
+      start_date:
+        example: "2026-11-10"
+        type: string
+      type:
+        example: annual
+        type: string
       updatedAt:
         type: string
     type: object
@@ -910,6 +1196,12 @@ definitions:
       email:
         example: john.doe@example.com
         type: string
+      fingerprint_id:
+        description: FingerprintID links the employee to a fingerprint machine user
+          ID. Send 0 to unlink.
+        example: 3
+        minimum: 0
+        type: integer
       full_name:
         example: John Doe
         type: string
@@ -958,6 +1250,23 @@ definitions:
         type: string
       receipt_url:
         example: https://example.com/receipts/rec-123.jpg
+        type: string
+    type: object
+  model.UpdateLeaveRequest:
+    description: Leave update payload
+    properties:
+      end_date:
+        example: "2026-11-11"
+        type: string
+      reason:
+        example: Flu
+        maxLength: 1000
+        type: string
+      start_date:
+        example: "2026-11-10"
+        type: string
+      type:
+        example: sick
         type: string
     type: object
   model.UpdatePatientRequest:
@@ -1012,6 +1321,24 @@ definitions:
         example: Appendectomy 2020
         type: string
     type: object
+  model.WorkSchedule:
+    description: Global work schedule
+    properties:
+      end:
+        example: "17:00"
+        type: string
+      grace_minutes:
+        example: 15
+        type: integer
+      start:
+        example: "08:00"
+        type: string
+      work_days:
+        description: 'WorkDays uses Go''s time.Weekday numbering: 0=Sunday ... 6=Saturday.'
+        items:
+          type: integer
+        type: array
+    type: object
   util.APIResponse:
     properties:
       data: {}
@@ -1036,6 +1363,147 @@ info:
   title: LTT Backend API
   version: v1.7.2
 paths:
+  /attendance:
+    get:
+      description: Daily attendance records within a date range, optionally for one
+        employee
+      parameters:
+      - description: Start date (YYYY-MM-DD)
+        in: query
+        name: start_date
+        required: true
+        type: string
+      - description: End date (YYYY-MM-DD)
+        in: query
+        name: end_date
+        required: true
+        type: string
+      - description: Employee ID
+        in: query
+        name: employee_id
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Attendance retrieved
+          schema:
+            allOf:
+            - $ref: '#/definitions/util.APIResponse'
+            - properties:
+                data:
+                  items:
+                    $ref: '#/definitions/model.Attendance'
+                  type: array
+              type: object
+        "400":
+          description: Invalid query parameters
+          schema:
+            $ref: '#/definitions/util.APIResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/util.APIResponse'
+        "500":
+          description: Server error
+          schema:
+            $ref: '#/definitions/util.APIResponse'
+      security:
+      - BearerAuth: []
+      - SessionToken: []
+      summary: List attendance records
+      tags:
+      - Attendance
+  /attendance/import:
+    post:
+      consumes:
+      - application/json
+      description: Replace attendance for matched employees within [start_date, end_date]
+        with the punches parsed from the fingerprint machine export. Fingerprint IDs
+        not linked to an employee are skipped and reported.
+      parameters:
+      - description: Parsed attendance records
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/model.ImportAttendanceRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Attendance imported
+          schema:
+            allOf:
+            - $ref: '#/definitions/util.APIResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/model.ImportAttendanceResult'
+              type: object
+        "400":
+          description: Invalid payload
+          schema:
+            $ref: '#/definitions/util.APIResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/util.APIResponse'
+        "500":
+          description: Server error
+          schema:
+            $ref: '#/definitions/util.APIResponse'
+      security:
+      - BearerAuth: []
+      - SessionToken: []
+      summary: Import fingerprint attendance
+      tags:
+      - Attendance
+  /attendance/summary:
+    get:
+      description: Per-employee recap (present, late, early leave, incomplete punches,
+        hours, leave and absent days) for a period, judged against the global work
+        schedule
+      parameters:
+      - description: Start date (YYYY-MM-DD)
+        in: query
+        name: start_date
+        required: true
+        type: string
+      - description: End date (YYYY-MM-DD)
+        in: query
+        name: end_date
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Attendance summary retrieved
+          schema:
+            allOf:
+            - $ref: '#/definitions/util.APIResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/model.AttendanceSummaryResponse'
+              type: object
+        "400":
+          description: Invalid query parameters
+          schema:
+            $ref: '#/definitions/util.APIResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/util.APIResponse'
+        "500":
+          description: Server error
+          schema:
+            $ref: '#/definitions/util.APIResponse'
+      security:
+      - BearerAuth: []
+      - SessionToken: []
+      summary: Attendance recap
+      tags:
+      - Attendance
   /disease:
     get:
       consumes:
@@ -2100,6 +2568,242 @@ paths:
       summary: Update item information
       tags:
       - Item
+  /leave:
+    get:
+      description: Leaves with employee names, filtered by employee, type and an overlapping
+        date range
+      parameters:
+      - description: Employee ID
+        in: query
+        name: employee_id
+        type: integer
+      - description: annual, sick or unpaid
+        in: query
+        name: type
+        type: string
+      - description: Leaves ending on or after this date (YYYY-MM-DD)
+        in: query
+        name: start_date
+        type: string
+      - description: Leaves starting on or before this date (YYYY-MM-DD)
+        in: query
+        name: end_date
+        type: string
+      - default: 100
+        description: Limit
+        in: query
+        name: limit
+        type: integer
+      - default: 0
+        description: Offset
+        in: query
+        name: offset
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Leaves retrieved
+          schema:
+            allOf:
+            - $ref: '#/definitions/util.APIResponse'
+            - properties:
+                data:
+                  items:
+                    $ref: '#/definitions/model.LeaveWithEmployee'
+                  type: array
+              type: object
+        "400":
+          description: Invalid query parameters
+          schema:
+            $ref: '#/definitions/util.APIResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/util.APIResponse'
+        "500":
+          description: Server error
+          schema:
+            $ref: '#/definitions/util.APIResponse'
+      security:
+      - BearerAuth: []
+      - SessionToken: []
+      summary: List leaves
+      tags:
+      - Leave
+    post:
+      consumes:
+      - application/json
+      description: Record annual, sick or unpaid leave. Days are counted on scheduled
+        work days. Annual leave requires 12 months of service and is limited to 12
+        days per year.
+      parameters:
+      - description: Leave
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/model.CreateLeaveRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Leave created
+          schema:
+            allOf:
+            - $ref: '#/definitions/util.APIResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/model.Leave'
+              type: object
+        "400":
+          description: Invalid request or rule violated
+          schema:
+            $ref: '#/definitions/util.APIResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/util.APIResponse'
+        "500":
+          description: Server error
+          schema:
+            $ref: '#/definitions/util.APIResponse'
+      security:
+      - BearerAuth: []
+      - SessionToken: []
+      summary: Record a leave
+      tags:
+      - Leave
+  /leave/{id}:
+    delete:
+      description: Soft delete a leave, returning its days to the balance
+      parameters:
+      - description: Leave ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Leave deleted
+          schema:
+            $ref: '#/definitions/util.APIResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/util.APIResponse'
+        "404":
+          description: Leave not found
+          schema:
+            $ref: '#/definitions/util.APIResponse'
+        "500":
+          description: Server error
+          schema:
+            $ref: '#/definitions/util.APIResponse'
+      security:
+      - BearerAuth: []
+      - SessionToken: []
+      summary: Delete a leave
+      tags:
+      - Leave
+    patch:
+      consumes:
+      - application/json
+      description: Change a leave's type, dates or reason; the same rules as creation
+        apply
+      parameters:
+      - description: Leave ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Fields to change
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/model.UpdateLeaveRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Leave updated
+          schema:
+            allOf:
+            - $ref: '#/definitions/util.APIResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/model.Leave'
+              type: object
+        "400":
+          description: Invalid request or rule violated
+          schema:
+            $ref: '#/definitions/util.APIResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/util.APIResponse'
+        "404":
+          description: Leave not found
+          schema:
+            $ref: '#/definitions/util.APIResponse'
+        "500":
+          description: Server error
+          schema:
+            $ref: '#/definitions/util.APIResponse'
+      security:
+      - BearerAuth: []
+      - SessionToken: []
+      summary: Update a leave
+      tags:
+      - Leave
+  /leave/balance:
+    get:
+      description: Annual leave quota, used and remaining days per employee for a
+        year, plus sick and unpaid days taken
+      parameters:
+      - description: Year (defaults to the current year)
+        in: query
+        name: year
+        type: integer
+      - description: Employee ID
+        in: query
+        name: employee_id
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Leave balance retrieved
+          schema:
+            allOf:
+            - $ref: '#/definitions/util.APIResponse'
+            - properties:
+                data:
+                  items:
+                    $ref: '#/definitions/model.LeaveBalance'
+                  type: array
+              type: object
+        "400":
+          description: Invalid query parameters
+          schema:
+            $ref: '#/definitions/util.APIResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/util.APIResponse'
+        "500":
+          description: Server error
+          schema:
+            $ref: '#/definitions/util.APIResponse'
+      security:
+      - BearerAuth: []
+      - SessionToken: []
+      summary: Annual leave balance
+      tags:
+      - Leave
   /login:
     post:
       consumes:
