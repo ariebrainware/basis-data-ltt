@@ -1,5 +1,24 @@
 basePath: /
 definitions:
+  endpoint.CreateUserRequest:
+    properties:
+      email:
+        example: wulan@example.com
+        type: string
+      name:
+        example: Wulan
+        type: string
+      password:
+        example: temporarypass
+        type: string
+      role_id:
+        example: 6
+        type: integer
+    required:
+    - email
+    - name
+    - role_id
+    type: object
   endpoint.LoginRequest:
     properties:
       email:
@@ -61,6 +80,14 @@ definitions:
       password:
         example: newpassword123
         type: string
+    type: object
+  endpoint.UpdateUserRoleRequest:
+    properties:
+      role_id:
+        example: 6
+        type: integer
+    required:
+    - role_id
     type: object
   endpoint.VerifyPasswordRequest:
     properties:
@@ -3314,43 +3341,6 @@ paths:
       summary: Update pricing information
       tags:
       - Pricing
-  /signup:
-    post:
-      consumes:
-      - application/json
-      description: Register a new user account
-      parameters:
-      - description: Signup details
-        in: body
-        name: request
-        required: true
-        schema:
-          $ref: '#/definitions/endpoint.SignupRequest'
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: Signup successful
-          schema:
-            allOf:
-            - $ref: '#/definitions/util.APIResponse'
-            - properties:
-                data:
-                  type: string
-              type: object
-        "400":
-          description: Invalid request or email already exists
-          schema:
-            $ref: '#/definitions/util.APIResponse'
-        "500":
-          description: Server error
-          schema:
-            $ref: '#/definitions/util.APIResponse'
-      security:
-      - BearerAuth: []
-      summary: User signup
-      tags:
-      - Authentication
   /therapist:
     get:
       consumes:
@@ -4084,6 +4074,44 @@ paths:
       summary: Update current user profile
       tags:
       - Authentication
+    post:
+      consumes:
+      - application/json
+      description: Create an Admin, Front Desk (6) or Back Office (7) account. When
+        password is empty the shared default password is used and the user must change
+        it on first login.
+      parameters:
+      - description: New account
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/endpoint.CreateUserRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: User created
+          schema:
+            $ref: '#/definitions/util.APIResponse'
+        "400":
+          description: Invalid request, role or email already exists
+          schema:
+            $ref: '#/definitions/util.APIResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/util.APIResponse'
+        "500":
+          description: Server error
+          schema:
+            $ref: '#/definitions/util.APIResponse'
+      security:
+      - BearerAuth: []
+      - SessionToken: []
+      summary: Create a staff account (admin only)
+      tags:
+      - Authentication
   /user/{id}:
     delete:
       consumes:
@@ -4202,6 +4230,54 @@ paths:
       - BearerAuth: []
       - SessionToken: []
       summary: Update other user's profile (admin only)
+      tags:
+      - Authentication
+  /user/{id}/role:
+    patch:
+      consumes:
+      - application/json
+      description: Change a user's role, e.g. to Front Desk (6) or Back Office (7).
+        The user's sessions are revoked so the new permissions apply on their next
+        login.
+      parameters:
+      - description: User ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: New role
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/endpoint.UpdateUserRoleRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Role updated
+          schema:
+            $ref: '#/definitions/util.APIResponse'
+        "400":
+          description: Invalid request or role
+          schema:
+            $ref: '#/definitions/util.APIResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/util.APIResponse'
+        "404":
+          description: User not found
+          schema:
+            $ref: '#/definitions/util.APIResponse'
+        "500":
+          description: Server error
+          schema:
+            $ref: '#/definitions/util.APIResponse'
+      security:
+      - BearerAuth: []
+      - SessionToken: []
+      summary: Assign a role to a user (admin only)
       tags:
       - Authentication
   /verify-password:

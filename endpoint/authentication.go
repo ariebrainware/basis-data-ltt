@@ -504,6 +504,8 @@ type SignupRequest struct {
 	Password string `json:"password" binding:"required,min=8" example:"password123"`
 }
 
+// Signup creates an Admin account. It is no longer routed publicly (accounts
+// are created by an Admin via POST /user) and is kept for test helpers.
 // Signup godoc
 // @Summary      User signup
 // @Description  Register a new user account
@@ -515,7 +517,6 @@ type SignupRequest struct {
 // @Success      200 {object} util.APIResponse{data=string} "Signup successful"
 // @Failure      400 {object} util.APIResponse "Invalid request or email already exists"
 // @Failure      500 {object} util.APIResponse "Server error"
-// @Router       /signup [post]
 func Signup(c *gin.Context) {
 	var req SignupRequest
 

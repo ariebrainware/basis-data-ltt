@@ -54,9 +54,11 @@ func SetupTestServer(t *testing.T) (*gin.Engine, *gorm.DB, func()) {
 		userAdmin.Use(middleware.RequireRole(model.RoleAdmin))
 		{
 			userAdmin.GET("", endpoint.ListUsers)
+			userAdmin.POST("", endpoint.CreateUser)
 			userAdmin.GET("/:id", endpoint.GetUserInfo)
 			userAdmin.PATCH("/:id", endpoint.UpdateUserByID)
 			userAdmin.DELETE("/:id", endpoint.DeleteUser)
+			userAdmin.PATCH("/:id/role", endpoint.UpdateUserRole)
 		}
 	}
 
