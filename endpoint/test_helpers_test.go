@@ -59,6 +59,8 @@ func SetupTestServer(t *testing.T) (*gin.Engine, *gorm.DB, func()) {
 			userAdmin.PATCH("/:id", endpoint.UpdateUserByID)
 			userAdmin.DELETE("/:id", endpoint.DeleteUser)
 			userAdmin.PATCH("/:id/role", endpoint.UpdateUserRole)
+			userAdmin.PATCH("/:id/status", endpoint.UpdateUserStatus)
+			userAdmin.POST("/:id/reset-password", endpoint.ResetUserPassword)
 		}
 	}
 

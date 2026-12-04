@@ -244,6 +244,8 @@ func registerUserRoutes(auth *gin.RouterGroup) {
 	userAdmin.POST("", endpoint.CreateUser)
 	userAdmin.DELETE("/:id", endpoint.DeleteUser)
 	userAdmin.PATCH("/:id/role", endpoint.UpdateUserRole)
+	userAdmin.PATCH("/:id/status", endpoint.UpdateUserStatus)
+	userAdmin.POST("/:id/reset-password", endpoint.ResetUserPassword)
 
 	auth.GET("/user/:id", middleware.RequireRoleOrOwner(model.RoleAdmin), endpoint.GetUserInfo)
 	auth.PATCH("/user/:id", middleware.RequireRole(model.RoleAdmin), endpoint.UpdateUserByID)

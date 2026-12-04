@@ -52,6 +52,15 @@ definitions:
         example: 1
         type: integer
     type: object
+  endpoint.ResetUserPasswordRequest:
+    properties:
+      password:
+        description: |-
+          Password is optional. When empty the shared default password is set and
+          the user must change it on their next login.
+        example: temporarypass
+        type: string
+    type: object
   endpoint.SignupRequest:
     properties:
       email:
@@ -88,6 +97,14 @@ definitions:
         type: integer
     required:
     - role_id
+    type: object
+  endpoint.UpdateUserStatusRequest:
+    properties:
+      active:
+        example: false
+        type: boolean
+    required:
+    - active
     type: object
   endpoint.VerifyPasswordRequest:
     properties:
@@ -4232,6 +4249,53 @@ paths:
       summary: Update other user's profile (admin only)
       tags:
       - Authentication
+  /user/{id}/reset-password:
+    post:
+      consumes:
+      - application/json
+      description: Sets a new password for the user, logs them out and unlocks the
+        account if it was locked after failed logins. When password is empty the shared
+        default password is used and the user must change it on their next login.
+      parameters:
+      - description: User ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: New password (optional)
+        in: body
+        name: request
+        schema:
+          $ref: '#/definitions/endpoint.ResetUserPasswordRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Password reset
+          schema:
+            $ref: '#/definitions/util.APIResponse'
+        "400":
+          description: Invalid request
+          schema:
+            $ref: '#/definitions/util.APIResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/util.APIResponse'
+        "404":
+          description: User not found
+          schema:
+            $ref: '#/definitions/util.APIResponse'
+        "500":
+          description: Server error
+          schema:
+            $ref: '#/definitions/util.APIResponse'
+      security:
+      - BearerAuth: []
+      - SessionToken: []
+      summary: Reset a user's password (admin only)
+      tags:
+      - Authentication
   /user/{id}/role:
     patch:
       consumes:
@@ -4278,6 +4342,54 @@ paths:
       - BearerAuth: []
       - SessionToken: []
       summary: Assign a role to a user (admin only)
+      tags:
+      - Authentication
+  /user/{id}/status:
+    patch:
+      consumes:
+      - application/json
+      description: A deactivated user cannot log in and is logged out immediately.
+        Their data is kept and the account can be activated again. An admin cannot
+        deactivate their own account.
+      parameters:
+      - description: User ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: New status
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/endpoint.UpdateUserStatusRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Status updated
+          schema:
+            $ref: '#/definitions/util.APIResponse'
+        "400":
+          description: Invalid request
+          schema:
+            $ref: '#/definitions/util.APIResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/util.APIResponse'
+        "404":
+          description: User not found
+          schema:
+            $ref: '#/definitions/util.APIResponse'
+        "500":
+          description: Server error
+          schema:
+            $ref: '#/definitions/util.APIResponse'
+      security:
+      - BearerAuth: []
+      - SessionToken: []
+      summary: Activate or deactivate a user (admin only)
       tags:
       - Authentication
   /verify-password:

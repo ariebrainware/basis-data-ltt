@@ -125,6 +125,19 @@ accounts come from therapist registration. When `password` is omitted the
 shared default password is used and the user must change it on first login.
 A given password must be at least 8 characters.
 
+### Deactivating an account and resetting a password (Admin only)
+
+- `PATCH /user/:id/status` with `{"active": false}` deactivates an account: the
+  user is logged out immediately and login returns 403 with
+  `"error": "account deactivated"`. Their data is kept; `{"active": true}`
+  re-activates it. The user list includes `deactivated_at` (null when active).
+- `POST /user/:id/reset-password` with an optional `{"password": "..."}` (at
+  least 8 characters) sets a new password. With no password the shared default
+  is used and the user must change it at next login. The user is logged out and
+  a locked account (too many failed logins) is unlocked.
+
+An admin cannot deactivate or reset their own account.
+
 ### Assigning a role
 
 `PATCH /user/:id/role` (Admin only) with body `{"role_id": 6}`. The user's
