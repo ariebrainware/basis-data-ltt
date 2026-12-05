@@ -347,13 +347,14 @@ func ValidateLoginToken() gin.HandlerFunc {
 
 		// Fallback to DB lookup when Redis doesn't have the session
 		var result struct {
-			UserID uint
-			RoleID uint32
+			UserID             uint
+			RoleID             uint32
+			MustChangePassword bool
 		}
 		err := db.Table("sessions").
-			Select("sessions.user_id, users.role_id").
+			Select("sessions.user_id, users.role_id, users.must_change_password").
 			Joins("JOIN users ON users.id = sessions.user_id").
-			Where("sessions.session_token = ? AND sessions.expires_at > ? AND sessions.deleted_at IS NULL AND users.deleted_at IS NULL", sessionToken, time.Now()).
+			Where("sessions.session_token = ? AND sessions.expires_at > ? AND sessions.deleted_at IS NULL AND users.deleted_at IS NULL AND users.deactivated_at IS NULL", sessionToken, time.Now()).
 			Take(&result).Error
 		if err != nil {
 			unauthorizedSession(c, "Invalid or expired session token", "Invalid or expired session token", fmt.Errorf("failed to validate session: %w", err))
@@ -365,9 +366,32 @@ func ValidateLoginToken() gin.HandlerFunc {
 			return
 		}
 
+		if result.MustChangePassword && !allowedDuringPasswordChange(c) {
+			util.CallUserForbidden(c, util.APIErrorParams{
+				Msg: "You must change your password before continuing.",
+				Err: fmt.Errorf("password change required"),
+			})
+			c.Abort()
+			return
+		}
+
 		// Store user_id and role_id in context for use in handlers
 		c.Set(UserIDKey, result.UserID)
 		c.Set(RoleIDKey, result.RoleID)
 		c.Next()
 	}
+}
+
+// passwordChangeRoutes are the only requests a user on the shared default
+// password may make: load their profile, verify and change the password, and
+// log out.
+var passwordChangeRoutes = map[string]bool{
+	"GET /user/:id":         true,
+	"PATCH /user":           true,
+	"POST /verify-password": true,
+	"DELETE /logout":        true,
+}
+
+func allowedDuringPasswordChange(c *gin.Context) bool {
+	return passwordChangeRoutes[c.Request.Method+" "+c.FullPath()]
 }

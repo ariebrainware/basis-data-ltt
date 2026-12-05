@@ -2,12 +2,14 @@ package model
 
 import (
 	"fmt"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
+	"gorm.io/gorm/schema"
 )
 
 func setupSessionTestDB(t *testing.T) *gorm.DB {
@@ -270,4 +272,16 @@ func TestSessionModel_UpdateExpiry(t *testing.T) {
 	var updated Session
 	db.First(&updated, s.ID)
 	assert.True(t, updated.ExpiresAt.After(time.Now().Add(time.Hour)))
+}
+
+// Login tokens are longer than MySQL's default 191-char string column; a
+// column that is too short makes every login fail on MySQL (SQLite in tests
+// does not enforce the length, so check the declared type instead).
+func TestSessionTokenColumnFitsLoginTokens(t *testing.T) {
+	s, err := schema.Parse(&Session{}, &sync.Map{}, schema.NamingStrategy{})
+	assert.NoError(t, err)
+	field := s.LookUpField("SessionToken")
+	if assert.NotNil(t, field) {
+		assert.Equal(t, schema.DataType("varchar(512)"), field.DataType)
+	}
 }

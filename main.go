@@ -187,7 +187,7 @@ func registerPublicRoutes(r *gin.Engine, cfg *config.Config) {
 
 	authRateLimit := middleware.RateLimiter(middleware.RateLimitConfig{Limit: 5, Window: 15 * time.Minute})
 	r.POST("/login", authRateLimit, endpoint.Login)
-	r.POST("/signup", authRateLimit, endpoint.Signup)
+	// Public signup is closed: only an Admin can create accounts (POST /user).
 	r.GET("/token/validate", endpoint.ValidateToken)
 }
 
@@ -200,12 +200,17 @@ func registerAuthenticatedRoutes(r *gin.Engine, cfg *config.Config) {
 	auth.POST("/verify-password", endpoint.VerifyPassword)
 
 	// Attachment download routes (Strict authentication required via session-token header, cookie, or ?token= query param)
-	auth.GET("/storage/attachments/:filename", middleware.RequireRole(model.RoleAdmin, model.RoleTherapist), endpoint.DownloadTransactionAttachment)
-	auth.GET("/uploads/attachments/:filename", middleware.RequireRole(model.RoleAdmin, model.RoleTherapist), endpoint.DownloadTransactionAttachment)
-	auth.GET("/transaction/attachment/:filename", middleware.RequireRole(model.RoleAdmin, model.RoleTherapist), endpoint.DownloadTransactionAttachment)
-	auth.GET("/attachments/:filename", middleware.RequireRole(model.RoleAdmin, model.RoleTherapist), endpoint.DownloadTransactionAttachment)
-	auth.GET("/patient/attachment/:filename", middleware.RequireRole(model.RoleAdmin, model.RoleTherapist), endpoint.DownloadTransactionAttachment)
-	auth.GET("/treatment/attachment/:filename", middleware.RequireRole(model.RoleAdmin, model.RoleTherapist), endpoint.DownloadTransactionAttachment)
+	// Patient/treatment attachments belong to the front desk; transaction
+	// receipts to the front desk (who takes payment) and the back office.
+	clinicalFiles := middleware.RequireRole(model.RoleAdmin, model.RoleTherapist, model.RoleFrontDesk)
+	financeFiles := middleware.RequireRole(model.RoleAdmin, model.RoleFrontDesk, model.RoleBackOffice)
+	sharedFiles := middleware.RequireRole(model.RoleAdmin, model.RoleTherapist, model.RoleFrontDesk, model.RoleBackOffice)
+	auth.GET("/storage/attachments/:filename", sharedFiles, endpoint.DownloadTransactionAttachment)
+	auth.GET("/uploads/attachments/:filename", sharedFiles, endpoint.DownloadTransactionAttachment)
+	auth.GET("/transaction/attachment/:filename", financeFiles, endpoint.DownloadTransactionAttachment)
+	auth.GET("/attachments/:filename", sharedFiles, endpoint.DownloadTransactionAttachment)
+	auth.GET("/patient/attachment/:filename", clinicalFiles, endpoint.DownloadTransactionAttachment)
+	auth.GET("/treatment/attachment/:filename", clinicalFiles, endpoint.DownloadTransactionAttachment)
 
 	registerUserRoutes(auth)
 	registerPatientRoutes(auth)
@@ -224,11 +229,25 @@ func registerAuthenticatedRoutes(r *gin.Engine, cfg *config.Config) {
 	}
 }
 
+// Role-based access (issue #333):
+//   - Admin: master account, full access to everything.
+//   - Front Desk: registers patients, creates treatment sessions and
+//     records payments (view and update transactions, read items).
+//   - Back Office: finance and operations (pricing, stock, transactions,
+//     expenses, HR); read-only access to patients, treatments and therapists
+//     for reports and invoices.
+//   - Therapist: their own treatments and patients.
+// Deleting patients, treatments, therapists and diseases stays Admin-only.
+
 func registerUserRoutes(auth *gin.RouterGroup) {
 	userAdmin := auth.Group("/user")
 	userAdmin.Use(middleware.RequireRole(model.RoleAdmin))
 	userAdmin.GET("", endpoint.ListUsers)
+	userAdmin.POST("", endpoint.CreateUser)
 	userAdmin.DELETE("/:id", endpoint.DeleteUser)
+	userAdmin.PATCH("/:id/role", endpoint.UpdateUserRole)
+	userAdmin.PATCH("/:id/status", endpoint.UpdateUserStatus)
+	userAdmin.POST("/:id/reset-password", endpoint.ResetUserPassword)
 
 	auth.GET("/user/:id", middleware.RequireRoleOrOwner(model.RoleAdmin), endpoint.GetUserInfo)
 	auth.PATCH("/user/:id", middleware.RequireRole(model.RoleAdmin), endpoint.UpdateUserByID)
@@ -236,24 +255,24 @@ func registerUserRoutes(auth *gin.RouterGroup) {
 
 func registerPatientRoutes(auth *gin.RouterGroup) {
 	patient := auth.Group("/patient")
-	patient.GET("", middleware.RequireRole(model.RoleAdmin, model.RoleTherapist), endpoint.ListPatients)
-	patient.GET("/:id", middleware.RequireRole(model.RoleAdmin, model.RoleTherapist), endpoint.GetPatientInfo)
-	patient.PATCH("/:id", middleware.RequireRole(model.RoleAdmin, model.RoleTherapist), endpoint.UpdatePatient)
+	patient.GET("", middleware.RequireRole(model.RoleAdmin, model.RoleTherapist, model.RoleFrontDesk, model.RoleBackOffice), endpoint.ListPatients)
+	patient.GET("/:id", middleware.RequireRole(model.RoleAdmin, model.RoleTherapist, model.RoleFrontDesk, model.RoleBackOffice), endpoint.GetPatientInfo)
+	patient.PATCH("/:id", middleware.RequireRole(model.RoleAdmin, model.RoleTherapist, model.RoleFrontDesk), endpoint.UpdatePatient)
 	patient.DELETE("/:id", middleware.RequireRole(model.RoleAdmin), endpoint.DeletePatient)
 }
 
 func registerTreatmentRoutes(auth *gin.RouterGroup) {
 	treatment := auth.Group("/treatment")
-	treatment.GET("", middleware.RequireRole(model.RoleAdmin, model.RoleTherapist, model.RoleUser), endpoint.ListTreatments)
-	treatment.POST("", middleware.RequireRole(model.RoleAdmin), endpoint.CreateTreatment)
-	treatment.POST("/upload", middleware.RequireRole(model.RoleAdmin, model.RoleTherapist), endpoint.UploadAttachment)
-	treatment.PATCH("/:id", middleware.RequireRole(model.RoleAdmin, model.RoleTherapist), endpoint.UpdateTreatment)
+	treatment.GET("", middleware.RequireRole(model.RoleAdmin, model.RoleTherapist, model.RoleUser, model.RoleFrontDesk, model.RoleBackOffice), endpoint.ListTreatments)
+	treatment.POST("", middleware.RequireRole(model.RoleAdmin, model.RoleFrontDesk), endpoint.CreateTreatment)
+	treatment.POST("/upload", middleware.RequireRole(model.RoleAdmin, model.RoleTherapist, model.RoleFrontDesk), endpoint.UploadAttachment)
+	treatment.PATCH("/:id", middleware.RequireRole(model.RoleAdmin, model.RoleTherapist, model.RoleFrontDesk), endpoint.UpdateTreatment)
 	treatment.DELETE("/:id", middleware.RequireRole(model.RoleAdmin), endpoint.DeleteTreatment)
 }
 
 func registerDiseaseRoutes(auth *gin.RouterGroup) {
 	disease := auth.Group("/disease")
-	disease.GET("", middleware.RequireRole(model.RoleAdmin, model.RoleTherapist), endpoint.ListDiseases)
+	disease.GET("", middleware.RequireRole(model.RoleAdmin, model.RoleTherapist, model.RoleFrontDesk), endpoint.ListDiseases)
 	disease.POST("", middleware.RequireRole(model.RoleAdmin), endpoint.CreateDisease)
 	disease.GET("/:id", middleware.RequireRole(model.RoleAdmin), endpoint.GetDiseaseInfo)
 	disease.PATCH("/:id", middleware.RequireRole(model.RoleAdmin), endpoint.UpdateDisease)
@@ -262,7 +281,7 @@ func registerDiseaseRoutes(auth *gin.RouterGroup) {
 
 func registerPricingRoutes(auth *gin.RouterGroup) {
 	pricing := auth.Group("/pricing")
-	pricing.Use(middleware.RequireRole(model.RoleAdmin))
+	pricing.Use(middleware.RequireRole(model.RoleAdmin, model.RoleBackOffice))
 	pricing.GET("", endpoint.ListPricings)
 	pricing.POST("", endpoint.CreatePricing)
 	pricing.GET("/:id", endpoint.GetPricingInfo)
@@ -272,17 +291,20 @@ func registerPricingRoutes(auth *gin.RouterGroup) {
 
 func registerItemRoutes(auth *gin.RouterGroup) {
 	item := auth.Group("/item")
-	item.Use(middleware.RequireRole(model.RoleAdmin))
-	item.GET("", endpoint.ListItems)
-	item.POST("", endpoint.CreateItem)
-	item.GET("/:id", endpoint.GetItemInfo)
-	item.PATCH("/:id", endpoint.UpdateItem)
-	item.DELETE("/:id", endpoint.DeleteItem)
+	// Front Desk reads items to add them to transactions and invoices; stock
+	// management stays with Admin and Back Office.
+	readItems := middleware.RequireRole(model.RoleAdmin, model.RoleFrontDesk, model.RoleBackOffice)
+	manageItems := middleware.RequireRole(model.RoleAdmin, model.RoleBackOffice)
+	item.GET("", readItems, endpoint.ListItems)
+	item.POST("", manageItems, endpoint.CreateItem)
+	item.GET("/:id", readItems, endpoint.GetItemInfo)
+	item.PATCH("/:id", manageItems, endpoint.UpdateItem)
+	item.DELETE("/:id", manageItems, endpoint.DeleteItem)
 }
 
 func registerTransactionRoutes(auth *gin.RouterGroup) {
 	transaction := auth.Group("/transaction")
-	transaction.Use(middleware.RequireRole(model.RoleAdmin))
+	transaction.Use(middleware.RequireRole(model.RoleAdmin, model.RoleFrontDesk, model.RoleBackOffice))
 	transaction.GET("", endpoint.ListTransactions)
 	transaction.GET("/:id", endpoint.GetTransactionInfo)
 	transaction.PATCH("/:id", endpoint.UpdateTransaction)
@@ -291,8 +313,8 @@ func registerTransactionRoutes(auth *gin.RouterGroup) {
 
 func registerTherapistRoutes(auth *gin.RouterGroup) {
 	therapist := auth.Group("/therapist")
-	therapist.GET("", middleware.RequireRole(model.RoleAdmin, model.RoleTherapist), endpoint.ListTherapist)
-	therapist.GET("/:id", middleware.RequireRole(model.RoleAdmin, model.RoleTherapist), endpoint.GetTherapistInfo)
+	therapist.GET("", middleware.RequireRole(model.RoleAdmin, model.RoleTherapist, model.RoleFrontDesk, model.RoleBackOffice), endpoint.ListTherapist)
+	therapist.GET("/:id", middleware.RequireRole(model.RoleAdmin, model.RoleTherapist, model.RoleFrontDesk, model.RoleBackOffice), endpoint.GetTherapistInfo)
 	therapist.POST("", middleware.RequireRole(model.RoleAdmin), endpoint.CreateTherapist)
 	therapist.PATCH("/:id", middleware.RequireRole(model.RoleAdmin), endpoint.UpdateTherapist)
 	therapist.DELETE("/:id", middleware.RequireRole(model.RoleAdmin), endpoint.DeleteTherapist)
@@ -301,7 +323,7 @@ func registerTherapistRoutes(auth *gin.RouterGroup) {
 
 func registerEmployeeRoutes(auth *gin.RouterGroup) {
 	employee := auth.Group("/employee")
-	employee.Use(middleware.RequireRole(model.RoleAdmin))
+	employee.Use(middleware.RequireRole(model.RoleAdmin, model.RoleBackOffice))
 	employee.GET("", endpoint.ListEmployees)
 	employee.POST("", endpoint.CreateEmployee)
 	employee.GET("/:id", endpoint.GetEmployeeInfo)
@@ -315,7 +337,7 @@ func registerEmployeeRoutes(auth *gin.RouterGroup) {
 
 func registerExpenseRoutes(auth *gin.RouterGroup) {
 	expense := auth.Group("/expense")
-	expense.Use(middleware.RequireRole(model.RoleAdmin))
+	expense.Use(middleware.RequireRole(model.RoleAdmin, model.RoleBackOffice))
 	expense.GET("", endpoint.ListExpenses)
 	expense.GET("/summary", endpoint.GetExpenseSummary)
 	expense.POST("", endpoint.CreateExpense)
@@ -326,13 +348,13 @@ func registerExpenseRoutes(auth *gin.RouterGroup) {
 
 func registerHRRoutes(auth *gin.RouterGroup) {
 	attendance := auth.Group("/attendance")
-	attendance.Use(middleware.RequireRole(model.RoleAdmin))
+	attendance.Use(middleware.RequireRole(model.RoleAdmin, model.RoleBackOffice))
 	attendance.GET("", endpoint.ListAttendance)
 	attendance.GET("/summary", endpoint.GetAttendanceSummary)
 	attendance.POST("/import", endpoint.ImportAttendance)
 
 	leave := auth.Group("/leave")
-	leave.Use(middleware.RequireRole(model.RoleAdmin))
+	leave.Use(middleware.RequireRole(model.RoleAdmin, model.RoleBackOffice))
 	leave.GET("", endpoint.ListLeaves)
 	leave.GET("/balance", endpoint.GetLeaveBalance)
 	leave.POST("", endpoint.CreateLeave)

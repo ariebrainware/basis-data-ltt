@@ -174,11 +174,11 @@ func TestInvalidateUserSessions_Success(t *testing.T) {
 
 	// Set expectations
 	mock.ExpectSMembers(userSetKey).SetVal(tokens)
+	keys := []string{userSetKey}
 	for _, tok := range tokens {
-		sessionKey := fmt.Sprintf("session:%s", tok)
-		mock.ExpectDel(sessionKey).SetVal(1)
+		keys = append(keys, fmt.Sprintf("session:%s", tok))
 	}
-	mock.ExpectDel(userSetKey).SetVal(1)
+	mock.ExpectDel(keys...).SetVal(int64(len(keys)))
 
 	// Call the actual function
 	err := invalidateUserSessionsWithClient(db, userID)
@@ -285,11 +285,8 @@ func TestInvalidateUserSessions_DelError(t *testing.T) {
 
 	// Set expectations: SMembers succeeds, Del fails
 	mock.ExpectSMembers(userSetKey).SetVal(tokens)
-	sessionKey := fmt.Sprintf("session:%s", tokens[0])
-	mock.ExpectDel(sessionKey).SetVal(1)
-
 	expectedErr := errors.New("del failed")
-	mock.ExpectDel(userSetKey).SetErr(expectedErr)
+	mock.ExpectDel(userSetKey, fmt.Sprintf("session:%s", tokens[0])).SetErr(expectedErr)
 
 	// Call the actual function
 	err := invalidateUserSessionsWithClient(db, userID)
@@ -301,6 +298,25 @@ func TestInvalidateUserSessions_DelError(t *testing.T) {
 	}
 
 	// Verify all expectations were met
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Errorf("there were unfulfilled expectations: %s", err)
+	}
+}
+
+// A session must be revoked even when the per-user set is missing (e.g. it
+// expired or was never written), using the tokens the caller knows from the DB.
+func TestInvalidateUserSessions_KnownTokensWithoutSet(t *testing.T) {
+	db, mock := redismock.NewClientMock()
+	defer func() { _ = db.Close() }()
+
+	userID := uint(7)
+	userSetKey := fmt.Sprintf("user_sessions:%d", userID)
+	mock.ExpectSMembers(userSetKey).SetVal([]string{})
+	mock.ExpectDel(userSetKey, "session:from-db").SetVal(1)
+
+	if err := invalidateUserSessionsWithClient(db, userID, "from-db"); err != nil {
+		t.Fatalf("invalidateUserSessionsWithClient failed: %v", err)
+	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Errorf("there were unfulfilled expectations: %s", err)
 	}

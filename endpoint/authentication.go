@@ -2,7 +2,9 @@ package endpoint
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/subtle"
+	"encoding/hex"
 	"fmt"
 	"net/http"
 	"os"
@@ -103,6 +105,12 @@ func Login(c *gin.Context) {
 		return
 	}
 
+	// Checked after the password so the account status is only revealed to
+	// someone who knows the password.
+	if !ensureAccountActive(ctx, &user) {
+		return
+	}
+
 	if !finalizeLogin(ctx, &user, req.Password) {
 		return
 	}
@@ -157,6 +165,15 @@ func ensureAccountNotLocked(ctx loginContext, user *model.User) bool {
 	if locked, expiry := isAccountLocked(user); locked {
 		util.LogLoginFailure(util.LoginParams{Email: ctx.Email, IP: ctx.CI.IP, UserAgent: ctx.CI.Agent, Reason: "account locked"})
 		util.CallUserError(ctx.C, util.APIErrorParams{Msg: fmt.Sprintf("Account is locked until %s due to multiple failed login attempts", expiry.Format(time.RFC3339)), Err: fmt.Errorf("account locked")})
+		return false
+	}
+	return true
+}
+
+func ensureAccountActive(ctx loginContext, user *model.User) bool {
+	if user.DeactivatedAt != nil {
+		util.LogLoginFailure(util.LoginParams{Email: ctx.Email, IP: ctx.CI.IP, UserAgent: ctx.CI.Agent, Reason: "account deactivated"})
+		util.CallUserForbidden(ctx.C, util.APIErrorParams{Msg: "Account is deactivated. Please contact the administrator.", Err: fmt.Errorf("account deactivated")})
 		return false
 	}
 	return true
@@ -240,8 +257,21 @@ func finalizeLogin(ctx loginContext, user *model.User, plain string) bool {
 		return false
 	}
 
-	// Store session in Redis (best-effort)
-	if rdb := config.GetRedisClient(); rdb != nil {
+	// plain has already been verified against the stored hash here. Accounts
+	// still on the shared default (including ones created before the flag
+	// existed) are flagged so the middleware limits them to changing it.
+	mustChange := user.MustChangePassword || isDefaultPassword(plain)
+	if mustChange && !user.MustChangePassword {
+		if err := ctx.DB.Model(user).Update("must_change_password", true).Error; err != nil {
+			util.CallServerError(ctx.C, util.APIErrorParams{Msg: "Failed to update account", Err: err})
+			return false
+		}
+	}
+
+	// Store session in Redis (best-effort). Sessions that must change the
+	// password are left out: the middleware enforces that restriction only
+	// on its DB lookup, which reads the flag.
+	if rdb := config.GetRedisClient(); rdb != nil && !mustChange {
 		exp := time.Until(session.ExpiresAt)
 		val := fmt.Sprintf("%d:%d", session.UserID, role.ID)
 		_ = rdb.Set(context.Background(), fmt.Sprintf("session:%s", tokenString), val, exp).Err()
@@ -267,12 +297,11 @@ func finalizeLogin(ctx loginContext, user *model.User, plain string) bool {
 	ctx.C.SetCookie("session-token", tokenString, int(time.Until(sessionInfo.Expires).Seconds()), "/", "", true, true)
 
 	util.CallSuccessOK(ctx.C, util.APISuccessParams{Msg: "Login successful", Data: LoginResponse{
-		Token:       tokenString,
-		Role:        role.Name,
-		UserID:      user.ID,
-		TherapistID: therapistID,
-		// plain has already been verified against the stored hash here.
-		MustChangePassword: isDefaultPassword(plain),
+		Token:              tokenString,
+		Role:               role.Name,
+		UserID:             user.ID,
+		TherapistID:        therapistID,
+		MustChangePassword: mustChange,
 	}})
 	return true
 }
@@ -391,7 +420,19 @@ func fetchRole(db *gorm.DB, roleID uint32) (model.Role, error) {
 }
 
 func createJWTToken(user model.User) (string, error) {
-	token := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{"email": user.Email, "exp": time.Now().Add(time.Hour * 8).Unix(), "role": user.RoleID})
+	// A random token ID keeps every session token unique; without it two
+	// logins by the same user within one second produced the same token and
+	// the second failed on the sessions.session_token unique index.
+	jti := make([]byte, 16)
+	if _, err := rand.Read(jti); err != nil {
+		return "", fmt.Errorf("generate token id: %w", err)
+	}
+	token := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
+		"email": user.Email,
+		"exp":   time.Now().Add(time.Hour * 8).Unix(),
+		"role":  user.RoleID,
+		"jti":   hex.EncodeToString(jti),
+	})
 	return token.SignedString(util.GetJWTSecretByte())
 }
 
@@ -504,6 +545,8 @@ type SignupRequest struct {
 	Password string `json:"password" binding:"required,min=8" example:"password123"`
 }
 
+// Signup creates an Admin account. It is no longer routed publicly (accounts
+// are created by an Admin via POST /user) and is kept for test helpers.
 // Signup godoc
 // @Summary      User signup
 // @Description  Register a new user account
@@ -515,7 +558,6 @@ type SignupRequest struct {
 // @Success      200 {object} util.APIResponse{data=string} "Signup successful"
 // @Failure      400 {object} util.APIResponse "Invalid request or email already exists"
 // @Failure      500 {object} util.APIResponse "Server error"
-// @Router       /signup [post]
 func Signup(c *gin.Context) {
 	var req SignupRequest
 

@@ -147,7 +147,7 @@ swag init --parseDependency --parseInternal
 ## Important Routes
 
 Authentication:
-- `POST /signup` - register
+- `POST /user` - create an account (Admin only; public signup is closed)
 - `POST /login` - obtain session token
 - `DELETE /logout` - invalidate session (requires `session-token` header)
 - `GET /token/validate` - validate session token

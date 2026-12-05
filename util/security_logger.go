@@ -22,6 +22,8 @@ const (
 	EventLogout             SecurityEventType = "LOGOUT"
 	EventAccountLocked      SecurityEventType = "ACCOUNT_LOCKED"
 	EventPasswordChanged    SecurityEventType = "PASSWORD_CHANGED"
+	EventAccountDeactivated SecurityEventType = "ACCOUNT_DEACTIVATED"
+	EventAccountActivated   SecurityEventType = "ACCOUNT_ACTIVATED"
 	EventUnauthorizedAccess SecurityEventType = "UNAUTHORIZED_ACCESS"
 	EventRateLimitExceeded  SecurityEventType = "RATE_LIMIT_EXCEEDED"
 	EventSuspiciousActivity SecurityEventType = "SUSPICIOUS_ACTIVITY"

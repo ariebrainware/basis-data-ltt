@@ -25,7 +25,7 @@ The API uses two types of authentication:
 | Method | Endpoint | Description | Auth Required |
 |--------|----------|-------------|---------------|
 | POST | `/login` | User login | No |
-| POST | `/signup` | User registration | No |
+| POST | `/user` | Create a staff account (Admin only; public signup is closed) | Yes (Admin) |
 | GET | `/token/validate` | Validate session token | Yes (Session) |
 | DELETE | `/logout` | User logout | Yes (Session) |
 
@@ -78,23 +78,83 @@ The API uses two types of authentication:
 ### Transaction Management
 | Method | Endpoint | Description | Auth Required | Role |
 |--------|----------|-------------|---------------|------|
-| GET | `/transaction` | List transactions (with pagination and date filtering) | Yes | Admin |
-| GET | `/transaction/{id}` | Get transaction details | Yes | Admin |
-| PATCH | `/transaction/{id}` | Update transaction record (amount, remarks, payment_method, payment_status, attachment_path, items) | Yes | Admin |
-| POST | `/transaction/upload` | Upload transaction attachment (pdf, jpeg, png, heic up to 5MB) | Yes | Admin |
+| GET | `/transaction` | List transactions (with pagination and date filtering) | Yes | Admin, Front Desk, Back Office |
+| GET | `/transaction/{id}` | Get transaction details | Yes | Admin, Front Desk, Back Office |
+| PATCH | `/transaction/{id}` | Update transaction record (amount, remarks, payment_method, payment_status, attachment_path, items) | Yes | Admin, Front Desk, Back Office |
+| POST | `/transaction/upload` | Upload transaction attachment (pdf, jpeg, png, heic up to 5MB) | Yes | Admin, Front Desk, Back Office |
 
 ## User Roles
 
-1. **Admin** (role_id: 1)
+1. **Admin** (role_id: 1) — master account
    - Full access to all endpoints
-   - Can manage patients, diseases, treatments, and therapists
+   - Only role that can delete patients, treatments, therapists and diseases
+   - Only role that can manage users and assign roles (`PATCH /user/:id/role`)
 
 2. **Patient** (role_id: 2)
    - Limited access (not documented in current API)
 
 3. **Therapist** (role_id: 3)
-   - Can manage treatments
+   - Can manage treatments assigned to them
    - Can view patients (through treatment context)
+
+4. **Front Desk** (role_id: 6)
+   - Registers and updates patients
+   - Creates and updates treatment sessions, uploads treatment attachments
+   - Reads therapists and diseases (for the treatment form)
+   - Views and updates transactions (payments, invoices, receipts) and reads items; transactions are created with the treatment
+   - No access to pricing, stock management, expenses or HR
+
+5. **Back Office** (role_id: 7)
+   - Manages pricing (incl. therapist commission), items/stock, transactions, expenses, employees, attendance and leave
+   - Read-only access to patients, treatments and therapists (for reports and invoices)
+   - Cannot create or edit patients or treatments
+
+> role_id 4 and 5 are legacy roles in existing databases and are not used for
+> permissions; the staff roles therefore use 6 and 7.
+
+### Creating an account
+
+Public `/signup` is closed. Only an Admin can create accounts, with
+`POST /user`:
+
+```json
+{ "name": "Wulan", "email": "wulan@example.com", "role_id": 6, "password": "optional" }
+```
+
+`role_id` must be 1 (Admin), 6 (Front Desk) or 7 (Back Office); therapist
+accounts come from therapist registration. When `password` is omitted the
+shared default password is used and the user must change it on first login.
+A given password must be at least 8 characters.
+
+### Forced password change
+
+While an account uses the shared default password (`must_change_password` on
+the user, also returned by login) the API only accepts `GET /user/:id`,
+`PATCH /user`, `POST /verify-password` and `DELETE /logout`. Any other request
+returns 403 with `"error": "password change required"`. Setting a new password
+with `PATCH /user` clears the flag and logs the user out so they sign in with
+the new password.
+
+### Deactivating an account and resetting a password (Admin only)
+
+- `PATCH /user/:id/status` with `{"active": false}` deactivates an account: the
+  user is logged out immediately and login returns 403 with
+  `"error": "account deactivated"`. Their data is kept; `{"active": true}`
+  re-activates it. The user list includes `deactivated_at` (null when active).
+- `POST /user/:id/reset-password` with an optional `{"password": "..."}` (at
+  least 8 characters) sets a new password. With no password the shared default
+  is used and the user must change it at next login. The user is logged out and
+  a locked account (too many failed logins) is unlocked.
+
+An admin cannot deactivate or reset their own account.
+
+### Assigning a role
+
+`PATCH /user/:id/role` (Admin only) with body `{"role_id": 6}`. The user's
+sessions are revoked so the new permissions apply on their next login. An admin
+cannot change their own role. Role 3 (Therapist) can only be given to a user who
+already has a therapist record with the same email; otherwise register them as
+a therapist.
 
 ## Response Format
 
@@ -181,7 +241,7 @@ curl -X GET http://localhost:19091/patient \
    - View all endpoints, request/response schemas, and API documentation
 
 3. **Test Authentication**
-   - Use the `/signup` endpoint to create an account
+   - Ask an Admin to create your account (`POST /user`, or the Pengguna page in the web app)
    - Use the `/login` endpoint to get tokens
    - Click "Authorize" in Swagger UI and enter tokens to test protected endpoints
 

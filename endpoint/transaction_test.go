@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ariebrainware/basis-data-ltt/middleware"
 	"github.com/ariebrainware/basis-data-ltt/model"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -966,7 +967,7 @@ func TestUploadTransactionAttachment_NoFile(t *testing.T) {
 
 func TestDownloadTransactionAttachment_Success(t *testing.T) {
 	r, _ := setupEndpointTest(t)
-	r.GET("/transaction/attachment/:filename", DownloadTransactionAttachment)
+	r.GET("/transaction/attachment/:filename", asRole(model.RoleAdmin), DownloadTransactionAttachment)
 
 	// Test storage/attachments
 	dir := "storage/attachments"
@@ -987,7 +988,7 @@ func TestDownloadTransactionAttachment_Success(t *testing.T) {
 
 func TestDownloadTransactionAttachment_LegacyFallback(t *testing.T) {
 	r, _ := setupEndpointTest(t)
-	r.GET("/transaction/attachment/:filename", DownloadTransactionAttachment)
+	r.GET("/transaction/attachment/:filename", asRole(model.RoleAdmin), DownloadTransactionAttachment)
 
 	// Test fallback to uploads/attachments
 	dir := "uploads/attachments"
@@ -1008,7 +1009,7 @@ func TestDownloadTransactionAttachment_LegacyFallback(t *testing.T) {
 
 func TestDownloadTransactionAttachment_PathTraversalProtection(t *testing.T) {
 	r, _ := setupEndpointTest(t)
-	r.GET("/transaction/attachment/:filename", DownloadTransactionAttachment)
+	r.GET("/transaction/attachment/:filename", asRole(model.RoleAdmin), DownloadTransactionAttachment)
 
 	maliciousFilenames := []string{
 		"../main.go",
@@ -1030,7 +1031,7 @@ func TestDownloadTransactionAttachment_PathTraversalProtection(t *testing.T) {
 
 func TestDownloadTransactionAttachment_NotFound(t *testing.T) {
 	r, _ := setupEndpointTest(t)
-	r.GET("/transaction/attachment/:filename", DownloadTransactionAttachment)
+	r.GET("/transaction/attachment/:filename", asRole(model.RoleAdmin), DownloadTransactionAttachment)
 
 	req, _ := http.NewRequest(http.MethodGet, "/transaction/attachment/non_existent_file.pdf", nil)
 	w := httptest.NewRecorder()
@@ -1046,9 +1047,9 @@ func TestDownloadTransactionAttachment_NotFound(t *testing.T) {
 
 func TestDownloadTransactionAttachment_ImageContentTypeAndAliases(t *testing.T) {
 	r, _ := setupEndpointTest(t)
-	r.GET("/transaction/attachment/:filename", DownloadTransactionAttachment)
-	r.GET("/storage/attachments/:filename", DownloadTransactionAttachment)
-	r.GET("/uploads/attachments/:filename", DownloadTransactionAttachment)
+	r.GET("/transaction/attachment/:filename", asRole(model.RoleAdmin), DownloadTransactionAttachment)
+	r.GET("/storage/attachments/:filename", asRole(model.RoleAdmin), DownloadTransactionAttachment)
+	r.GET("/uploads/attachments/:filename", asRole(model.RoleAdmin), DownloadTransactionAttachment)
 
 	dir := "storage/attachments"
 	require.NoError(t, os.MkdirAll(dir, 0755))
@@ -1075,4 +1076,55 @@ func TestDownloadTransactionAttachment_ImageContentTypeAndAliases(t *testing.T) 
 			assert.Contains(t, w.Header().Get("Content-Type"), "image/png")
 		})
 	}
+}
+
+// asRole stands in for the auth middleware by putting a role in the context.
+func asRole(roleID uint32) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.Set(middleware.RoleIDKey, roleID)
+		c.Next()
+	}
+}
+
+func writeAttachment(t *testing.T, dir, prefix string) string {
+	t.Helper()
+	require.NoError(t, os.MkdirAll(dir, 0755))
+	name := fmt.Sprintf("%s_%d.pdf", prefix, time.Now().UnixNano())
+	path := filepath.Join(dir, name)
+	require.NoError(t, os.WriteFile(path, []byte("%PDF-1.4 "+prefix), 0644))
+	t.Cleanup(func() { _ = os.Remove(path) })
+	return name
+}
+
+// Every alias reaches the same handler, so a therapist must not get a
+// receipt by asking for it through a clinical route. Front Desk takes
+// payments and may read receipts.
+func TestDownloadAttachment_TherapistCannotReadReceipts(t *testing.T) {
+	r, db := setupEndpointTest(t)
+	r.GET("/patient/attachment/:filename", asRole(model.RoleTherapist), DownloadTransactionAttachment)
+	r.GET("/transaction/attachment/:filename", asRole(model.RoleFrontDesk), DownloadTransactionAttachment)
+
+	receipt := writeAttachment(t, "storage/attachments", "receipt")
+	legacyReceipt := writeAttachment(t, "uploads/attachments", "legacy_receipt")
+	require.NoError(t, db.Create(&model.Transaction{
+		Amount:         1000,
+		PaymentMethod:  "cash",
+		PaymentStatus:  "paid",
+		AttachmentPath: "uploads/attachments/" + legacyReceipt,
+	}).Error)
+	clinical := writeAttachment(t, "uploads/attachments", "clinical")
+
+	get := func(path string) int {
+		w := httptest.NewRecorder()
+		req, _ := http.NewRequest(http.MethodGet, path, nil)
+		r.ServeHTTP(w, req)
+		return w.Code
+	}
+
+	assert.Equal(t, http.StatusNotFound, get("/patient/attachment/"+receipt))
+	assert.Equal(t, http.StatusNotFound, get("/patient/attachment/"+legacyReceipt))
+	assert.Equal(t, http.StatusOK, get("/patient/attachment/"+clinical))
+
+	assert.Equal(t, http.StatusOK, get("/transaction/attachment/"+receipt))
+	assert.Equal(t, http.StatusOK, get("/transaction/attachment/"+legacyReceipt))
 }

@@ -46,8 +46,10 @@ func RemoveSessionTokenFromUserSet(userID uint, token string) error {
 }
 
 // invalidateUserSessionsWithClient is the internal implementation that accepts a Redis client.
-// This allows for dependency injection in tests.
-func invalidateUserSessionsWithClient(rdb *redis.Client, userID uint) error {
+// This allows for dependency injection in tests. Besides the tokens recorded
+// in the per-user set it deletes the session:<token> keys for knownTokens,
+// so a session survives revocation even when the set is missing or stale.
+func invalidateUserSessionsWithClient(rdb *redis.Client, userID uint, knownTokens ...string) error {
 	if rdb == nil {
 		return nil
 	}
@@ -57,15 +59,22 @@ func invalidateUserSessionsWithClient(rdb *redis.Client, userID uint) error {
 	if err != nil && err != redis.Nil {
 		return err
 	}
-	for _, tok := range members {
-		_ = rdb.Del(ctx, fmt.Sprintf("session:%s", tok)).Err()
+	keys := []string{userSetKey}
+	seen := map[string]bool{}
+	for _, tok := range append(members, knownTokens...) {
+		if tok == "" || seen[tok] {
+			continue
+		}
+		seen[tok] = true
+		keys = append(keys, fmt.Sprintf("session:%s", tok))
 	}
-	return rdb.Del(ctx, userSetKey).Err()
+	return rdb.Del(ctx, keys...).Err()
 }
 
-// InvalidateUserSessions deletes all session:<token> keys for the given user and
-// removes the per-user set. Best-effort: it will return an error if Redis calls
-// fail, but callers may choose to ignore it.
-func InvalidateUserSessions(userID uint) error {
-	return invalidateUserSessionsWithClient(config.GetRedisClient(), userID)
+// InvalidateUserSessions deletes all session:<token> keys for the given user
+// (from the per-user set and from knownTokens) and removes the per-user set.
+// It returns an error when Redis cannot be updated, in which case cached
+// sessions may still be valid.
+func InvalidateUserSessions(userID uint, knownTokens ...string) error {
+	return invalidateUserSessionsWithClient(config.GetRedisClient(), userID, knownTokens...)
 }
