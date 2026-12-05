@@ -137,7 +137,8 @@ func CreateUser(c *gin.Context) {
 	password := req.Password
 	if password == "" {
 		password = defaultUserPassword()
-	} else if len(password) < minUserPasswordLength {
+	}
+	if len(password) < minUserPasswordLength {
 		util.CallUserError(c, util.APIErrorParams{Msg: fmt.Sprintf("Password must be at least %d characters", minUserPasswordLength), Err: fmt.Errorf("password too short")})
 		return
 	}
