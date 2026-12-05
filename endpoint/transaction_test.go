@@ -1096,12 +1096,13 @@ func writeAttachment(t *testing.T, dir, prefix string) string {
 	return name
 }
 
-// Every alias reaches the same handler, so a clinical role must not get a
-// receipt by asking for it through a clinical route.
-func TestDownloadAttachment_ClinicalRoleCannotReadReceipts(t *testing.T) {
+// Every alias reaches the same handler, so a therapist must not get a
+// receipt by asking for it through a clinical route. Front Desk takes
+// payments and may read receipts.
+func TestDownloadAttachment_TherapistCannotReadReceipts(t *testing.T) {
 	r, db := setupEndpointTest(t)
-	r.GET("/patient/attachment/:filename", asRole(model.RoleFrontDesk), DownloadTransactionAttachment)
-	r.GET("/transaction/attachment/:filename", asRole(model.RoleBackOffice), DownloadTransactionAttachment)
+	r.GET("/patient/attachment/:filename", asRole(model.RoleTherapist), DownloadTransactionAttachment)
+	r.GET("/transaction/attachment/:filename", asRole(model.RoleFrontDesk), DownloadTransactionAttachment)
 
 	receipt := writeAttachment(t, "storage/attachments", "receipt")
 	legacyReceipt := writeAttachment(t, "uploads/attachments", "legacy_receipt")

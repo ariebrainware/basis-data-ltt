@@ -78,10 +78,10 @@ The API uses two types of authentication:
 ### Transaction Management
 | Method | Endpoint | Description | Auth Required | Role |
 |--------|----------|-------------|---------------|------|
-| GET | `/transaction` | List transactions (with pagination and date filtering) | Yes | Admin |
-| GET | `/transaction/{id}` | Get transaction details | Yes | Admin |
-| PATCH | `/transaction/{id}` | Update transaction record (amount, remarks, payment_method, payment_status, attachment_path, items) | Yes | Admin |
-| POST | `/transaction/upload` | Upload transaction attachment (pdf, jpeg, png, heic up to 5MB) | Yes | Admin |
+| GET | `/transaction` | List transactions (with pagination and date filtering) | Yes | Admin, Front Desk, Back Office |
+| GET | `/transaction/{id}` | Get transaction details | Yes | Admin, Front Desk, Back Office |
+| PATCH | `/transaction/{id}` | Update transaction record (amount, remarks, payment_method, payment_status, attachment_path, items) | Yes | Admin, Front Desk, Back Office |
+| POST | `/transaction/upload` | Upload transaction attachment (pdf, jpeg, png, heic up to 5MB) | Yes | Admin, Front Desk, Back Office |
 
 ## User Roles
 
@@ -101,7 +101,8 @@ The API uses two types of authentication:
    - Registers and updates patients
    - Creates and updates treatment sessions, uploads treatment attachments
    - Reads therapists and diseases (for the treatment form)
-   - No access to pricing, stock, transactions, expenses or HR
+   - Views and updates transactions (payments, invoices, receipts) and reads items; transactions are created with the treatment
+   - No access to pricing, stock management, expenses or HR
 
 5. **Back Office** (role_id: 7)
    - Manages pricing (incl. therapist commission), items/stock, transactions, expenses, employees, attendance and leave

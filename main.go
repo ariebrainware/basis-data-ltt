@@ -200,9 +200,10 @@ func registerAuthenticatedRoutes(r *gin.Engine, cfg *config.Config) {
 	auth.POST("/verify-password", endpoint.VerifyPassword)
 
 	// Attachment download routes (Strict authentication required via session-token header, cookie, or ?token= query param)
-	// Patient/treatment attachments belong to the front desk; transaction attachments to the back office.
+	// Patient/treatment attachments belong to the front desk; transaction
+	// receipts to the front desk (who takes payment) and the back office.
 	clinicalFiles := middleware.RequireRole(model.RoleAdmin, model.RoleTherapist, model.RoleFrontDesk)
-	financeFiles := middleware.RequireRole(model.RoleAdmin, model.RoleBackOffice)
+	financeFiles := middleware.RequireRole(model.RoleAdmin, model.RoleFrontDesk, model.RoleBackOffice)
 	sharedFiles := middleware.RequireRole(model.RoleAdmin, model.RoleTherapist, model.RoleFrontDesk, model.RoleBackOffice)
 	auth.GET("/storage/attachments/:filename", sharedFiles, endpoint.DownloadTransactionAttachment)
 	auth.GET("/uploads/attachments/:filename", sharedFiles, endpoint.DownloadTransactionAttachment)
@@ -230,7 +231,8 @@ func registerAuthenticatedRoutes(r *gin.Engine, cfg *config.Config) {
 
 // Role-based access (issue #333):
 //   - Admin: master account, full access to everything.
-//   - Front Desk: registers patients and creates treatment sessions.
+//   - Front Desk: registers patients, creates treatment sessions and
+//     records payments (view and update transactions, read items).
 //   - Back Office: finance and operations (pricing, stock, transactions,
 //     expenses, HR); read-only access to patients, treatments and therapists
 //     for reports and invoices.
@@ -289,17 +291,20 @@ func registerPricingRoutes(auth *gin.RouterGroup) {
 
 func registerItemRoutes(auth *gin.RouterGroup) {
 	item := auth.Group("/item")
-	item.Use(middleware.RequireRole(model.RoleAdmin, model.RoleBackOffice))
-	item.GET("", endpoint.ListItems)
-	item.POST("", endpoint.CreateItem)
-	item.GET("/:id", endpoint.GetItemInfo)
-	item.PATCH("/:id", endpoint.UpdateItem)
-	item.DELETE("/:id", endpoint.DeleteItem)
+	// Front Desk reads items to add them to transactions and invoices; stock
+	// management stays with Admin and Back Office.
+	readItems := middleware.RequireRole(model.RoleAdmin, model.RoleFrontDesk, model.RoleBackOffice)
+	manageItems := middleware.RequireRole(model.RoleAdmin, model.RoleBackOffice)
+	item.GET("", readItems, endpoint.ListItems)
+	item.POST("", manageItems, endpoint.CreateItem)
+	item.GET("/:id", readItems, endpoint.GetItemInfo)
+	item.PATCH("/:id", manageItems, endpoint.UpdateItem)
+	item.DELETE("/:id", manageItems, endpoint.DeleteItem)
 }
 
 func registerTransactionRoutes(auth *gin.RouterGroup) {
 	transaction := auth.Group("/transaction")
-	transaction.Use(middleware.RequireRole(model.RoleAdmin, model.RoleBackOffice))
+	transaction.Use(middleware.RequireRole(model.RoleAdmin, model.RoleFrontDesk, model.RoleBackOffice))
 	transaction.GET("", endpoint.ListTransactions)
 	transaction.GET("/:id", endpoint.GetTransactionInfo)
 	transaction.PATCH("/:id", endpoint.UpdateTransaction)

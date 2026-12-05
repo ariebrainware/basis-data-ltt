@@ -748,8 +748,8 @@ func DownloadTransactionAttachment(c *gin.Context) {
 	}
 
 	// Every attachment alias reaches this handler, so access is decided by
-	// the caller's role rather than the route: transaction receipts are for
-	// Admin and Back Office only.
+	// the caller's role rather than the route: transaction receipts are not
+	// for therapists.
 	financeAccess := canReadFinanceAttachments(c)
 
 	if financeAccess {
@@ -780,10 +780,10 @@ func DownloadTransactionAttachment(c *gin.Context) {
 }
 
 // canReadFinanceAttachments reports whether the caller may download
-// transaction receipts.
+// transaction receipts: Admin, Front Desk (takes payments) and Back Office.
 func canReadFinanceAttachments(c *gin.Context) bool {
 	roleID, ok := middleware.GetRoleID(c)
-	return ok && (roleID == model.RoleAdmin || roleID == model.RoleBackOffice)
+	return ok && (roleID == model.RoleAdmin || roleID == model.RoleFrontDesk || roleID == model.RoleBackOffice)
 }
 
 // isTransactionAttachment reports whether a transaction references filename.
