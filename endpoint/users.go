@@ -85,10 +85,22 @@ func updateUserFields(db *gorm.DB, user *model.User, req *UpdateUserRequest) (pa
 	return passwordChanged, nil
 }
 
-// invalidateUserSessions removes session records from both DB and Redis for a given user.
-func invalidateUserSessions(db *gorm.DB, userID uint) {
-	_ = db.Where("user_id = ?", userID).Delete(&model.Session{}).Error
-	_ = util.InvalidateUserSessions(userID)
+// revokeUserSessions deletes a user's sessions from the DB and from the Redis
+// cache. The middleware trusts a cached session before checking the DB, so a
+// Redis failure is returned as an error: run it inside a transaction so the
+// change that required the revocation is rolled back when it fails.
+func revokeUserSessions(db *gorm.DB, userID uint) error {
+	var tokens []string
+	if err := db.Model(&model.Session{}).Where("user_id = ?", userID).Pluck("session_token", &tokens).Error; err != nil {
+		return fmt.Errorf("list sessions: %w", err)
+	}
+	if err := db.Where("user_id = ?", userID).Delete(&model.Session{}).Error; err != nil {
+		return fmt.Errorf("delete sessions: %w", err)
+	}
+	if err := util.InvalidateUserSessions(userID, tokens...); err != nil {
+		return fmt.Errorf("clear cached sessions: %w", err)
+	}
+	return nil
 }
 
 // performUserUpdate updates a user and returns success, handling all error cases and session invalidation.
@@ -104,13 +116,23 @@ func performUserUpdate(c *gin.Context, db *gorm.DB, user *model.User, req *Updat
 		return false
 	}
 
-	if err := db.Save(user).Error; err != nil {
+	if passwordChanged {
+		// Choosing a new password ends the forced change, unless the new
+		// password is the shared default again.
+		user.MustChangePassword = isDefaultPassword(req.Password)
+	}
+	err = db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Save(user).Error; err != nil {
+			return err
+		}
+		if passwordChanged {
+			return revokeUserSessions(tx, user.ID)
+		}
+		return nil
+	})
+	if err != nil {
 		util.CallServerError(c, util.APIErrorParams{Msg: "Failed to update user", Err: err})
 		return false
-	}
-
-	if passwordChanged {
-		invalidateUserSessions(db, user.ID)
 	}
 
 	util.CallSuccessOK(c, util.APISuccessParams{Msg: "User updated successfully", Data: user})
@@ -465,10 +487,10 @@ func deleteUserWithSessions(db *gorm.DB, userID uint) error {
 		if err := tx.First(user, userID).Error; err != nil {
 			return err
 		}
-		if err := tx.Where("user_id = ?", userID).Delete(&model.Session{}).Error; err != nil {
+		if err := tx.Delete(user).Error; err != nil {
 			return err
 		}
-		return tx.Delete(user).Error
+		return revokeUserSessions(tx, userID)
 	})
 }
 
@@ -509,7 +531,6 @@ func DeleteUser(c *gin.Context) {
 		return
 	}
 
-	_ = util.InvalidateUserSessions(uid)
 	util.CallSuccessOK(c, util.APISuccessParams{Msg: "User deleted"})
 }
 

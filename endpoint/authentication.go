@@ -257,8 +257,21 @@ func finalizeLogin(ctx loginContext, user *model.User, plain string) bool {
 		return false
 	}
 
-	// Store session in Redis (best-effort)
-	if rdb := config.GetRedisClient(); rdb != nil {
+	// plain has already been verified against the stored hash here. Accounts
+	// still on the shared default (including ones created before the flag
+	// existed) are flagged so the middleware limits them to changing it.
+	mustChange := user.MustChangePassword || isDefaultPassword(plain)
+	if mustChange && !user.MustChangePassword {
+		if err := ctx.DB.Model(user).Update("must_change_password", true).Error; err != nil {
+			util.CallServerError(ctx.C, util.APIErrorParams{Msg: "Failed to update account", Err: err})
+			return false
+		}
+	}
+
+	// Store session in Redis (best-effort). Sessions that must change the
+	// password are left out: the middleware enforces that restriction only
+	// on its DB lookup, which reads the flag.
+	if rdb := config.GetRedisClient(); rdb != nil && !mustChange {
 		exp := time.Until(session.ExpiresAt)
 		val := fmt.Sprintf("%d:%d", session.UserID, role.ID)
 		_ = rdb.Set(context.Background(), fmt.Sprintf("session:%s", tokenString), val, exp).Err()
@@ -284,12 +297,11 @@ func finalizeLogin(ctx loginContext, user *model.User, plain string) bool {
 	ctx.C.SetCookie("session-token", tokenString, int(time.Until(sessionInfo.Expires).Seconds()), "/", "", true, true)
 
 	util.CallSuccessOK(ctx.C, util.APISuccessParams{Msg: "Login successful", Data: LoginResponse{
-		Token:       tokenString,
-		Role:        role.Name,
-		UserID:      user.ID,
-		TherapistID: therapistID,
-		// plain has already been verified against the stored hash here.
-		MustChangePassword: isDefaultPassword(plain),
+		Token:              tokenString,
+		Role:               role.Name,
+		UserID:             user.ID,
+		TherapistID:        therapistID,
+		MustChangePassword: mustChange,
 	}})
 	return true
 }

@@ -4999,7 +4999,9 @@ const docTemplate = `{
                     "example": "Wulan"
                 },
                 "password": {
+                    "description": "Password is optional; when set it must be at least 8 characters. When\nempty the shared default password is used and the user must change it\nbefore they can use the rest of the API.",
                     "type": "string",
+                    "minLength": 8,
                     "example": "temporarypass"
                 },
                 "role_id": {
@@ -5057,6 +5059,7 @@ const docTemplate = `{
                 "password": {
                     "description": "Password is optional. When empty the shared default password is set and\nthe user must change it on their next login.",
                     "type": "string",
+                    "minLength": 8,
                     "example": "temporarypass"
                 }
             }

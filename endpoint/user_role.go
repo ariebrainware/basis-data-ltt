@@ -73,16 +73,43 @@ func UpdateUserRole(c *gin.Context) {
 	}
 
 	if user.RoleID != req.RoleID {
-		if err := db.Model(&user).Update("role_id", req.RoleID).Error; err != nil {
+		if req.RoleID == model.RoleTherapist && !hasTherapistRecord(c, db, user.Email) {
+			return
+		}
+		err := db.Transaction(func(tx *gorm.DB) error {
+			if err := tx.Model(&user).Update("role_id", req.RoleID).Error; err != nil {
+				return err
+			}
+			// Sessions cache "userID:roleID", so revoke them to apply the new role.
+			return revokeUserSessions(tx, user.ID)
+		})
+		if err != nil {
 			util.CallServerError(c, util.APIErrorParams{Msg: "Failed to update role", Err: err})
 			return
 		}
-		// Sessions cache "userID:roleID", so revoke them to apply the new role.
-user.RoleID = req.RoleID
-		invalidateUserSessions(db, user.ID
+		user.RoleID = req.RoleID
 	}
 
 	util.CallSuccessOK(c, util.APISuccessParams{Msg: "Role updated", Data: user})
+}
+
+// hasTherapistRecord reports whether a therapist row exists for email.
+// Therapist logins load that row, so a user without one could not log in
+// after being given the Therapist role; it responds with an error if not.
+func hasTherapistRecord(c *gin.Context, db *gorm.DB, email string) bool {
+	var count int64
+	if err := db.Model(&model.Therapist{}).Where("email = ?", email).Count(&count).Error; err != nil {
+		util.CallServerError(c, util.APIErrorParams{Msg: "Failed to check therapist record", Err: err})
+		return false
+	}
+	if count == 0 {
+		util.CallUserError(c, util.APIErrorParams{
+			Msg: "This user has no therapist record. Register them as a therapist instead.",
+			Err: fmt.Errorf("no therapist record for user"),
+		})
+		return false
+	}
+	return true
 }
 
 // staffRoles are the roles an admin can create an account for directly.
@@ -94,14 +121,15 @@ var staffRoles = map[uint32]bool{
 	model.RoleBackOffice: true,
 }
 
-const minUserPasswordLength = 8
-
 // CreateUserRequest is the payload for creating a staff account.
 type CreateUserRequest struct {
-	Name     string `json:"name" binding:"required" example:"Wulan"`
-	Email    string `json:"email" binding:"required,email" example:"wulan@example.com"`
-	RoleID   uint32 `json:"role_id" binding:"required" example:"6"`
-Password string `json:"password" binding:"omitempty,min=8" example:"temporarypass"`
+	Name   string `json:"name" binding:"required" example:"Wulan"`
+	Email  string `json:"email" binding:"required,email" example:"wulan@example.com"`
+	RoleID uint32 `json:"role_id" binding:"required" example:"6"`
+	// Password is optional; when set it must be at least 8 characters. When
+	// empty the shared default password is used and the user must change it
+	// before they can use the rest of the API.
+	Password string `json:"password" binding:"omitempty,min=8" example:"temporarypass"`
 }
 
 // CreateUser godoc
@@ -134,13 +162,12 @@ func CreateUser(c *gin.Context) {
 		return
 	}
 
+	// An explicit password is length-checked by the binding. The default is
+	// exempt: it only gets the user as far as the forced password change.
+	usesDefault := req.Password == ""
 	password := req.Password
-	if password == "" {
+	if usesDefault {
 		password = defaultUserPassword()
-	}
-	if len(password) < minUserPasswordLength {
-		util.CallUserError(c, util.APIErrorParams{Msg: fmt.Sprintf("Password must be at least %d characters", minUserPasswordLength), Err: fmt.Errorf("password too short")})
-		return
 	}
 
 	db, ok := getDBOrRespond(c)
@@ -161,6 +188,8 @@ func CreateUser(c *gin.Context) {
 		Password:     hashed,
 		PasswordSalt: salt,
 		RoleID:       req.RoleID,
+
+		MustChangePassword: usesDefault,
 	}
 	if !createUserOrRespond(c, db, &user) {
 		return
@@ -180,7 +209,7 @@ func CreateUser(c *gin.Context) {
 		Msg: "User created",
 		Data: gin.H{
 			"user":                 user,
-			"must_change_password": req.Password == "",
+			"must_change_password": usesDefault,
 		},
 	})
 }

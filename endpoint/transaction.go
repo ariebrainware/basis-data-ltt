@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ariebrainware/basis-data-ltt/middleware"
 	"github.com/ariebrainware/basis-data-ltt/model"
 	"github.com/ariebrainware/basis-data-ltt/util"
 	"github.com/gin-gonic/gin"
@@ -746,20 +747,29 @@ func DownloadTransactionAttachment(c *gin.Context) {
 		return
 	}
 
-	primaryPath, err := resolveAttachmentPath("storage/attachments", safeFilename)
-	if err == nil {
-		if fi, statErr := os.Stat(primaryPath); statErr == nil && !fi.IsDir() {
-			c.File(primaryPath)
-			return
+	// Every attachment alias reaches this handler, so access is decided by
+	// the caller's role rather than the route: transaction receipts are for
+	// Admin and Back Office only.
+	financeAccess := canReadFinanceAttachments(c)
+
+	if financeAccess {
+		primaryPath, err := resolveAttachmentPath("storage/attachments", safeFilename)
+		if err == nil {
+			if fi, statErr := os.Stat(primaryPath); statErr == nil && !fi.IsDir() {
+				c.File(primaryPath)
+				return
+			}
 		}
 	}
 
-	// Fallback to legacy path for backward compatibility
+	// Legacy path, shared by patient/treatment files and older receipts.
 	legacyPath, err := resolveAttachmentPath("uploads/attachments", safeFilename)
 	if err == nil {
 		if fi, statErr := os.Stat(legacyPath); statErr == nil && !fi.IsDir() {
-			c.File(legacyPath)
-			return
+			if financeAccess || !isTransactionAttachment(c, safeFilename) {
+				c.File(legacyPath)
+				return
+			}
 		}
 	}
 
@@ -767,4 +777,29 @@ func DownloadTransactionAttachment(c *gin.Context) {
 		Msg: "Attachment not found",
 		Err: fmt.Errorf("file %s does not exist", safeFilename),
 	})
+}
+
+// canReadFinanceAttachments reports whether the caller may download
+// transaction receipts.
+func canReadFinanceAttachments(c *gin.Context) bool {
+	roleID, ok := middleware.GetRoleID(c)
+	return ok && (roleID == model.RoleAdmin || roleID == model.RoleBackOffice)
+}
+
+// isTransactionAttachment reports whether a transaction references filename.
+// It fails closed: when the check cannot run the file is treated as a receipt.
+func isTransactionAttachment(c *gin.Context, filename string) bool {
+	db := middleware.GetDB(c)
+	if db == nil {
+		return true
+	}
+	escaped := strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(filename)
+	pattern := fmt.Sprintf("%%%s%%", escaped)
+	var count int64
+	if err := db.Model(&model.Transaction{}).
+		Where("attachment_path LIKE ? ESCAPE '!'", pattern).
+		Count(&count).Error; err != nil {
+		return true
+	}
+	return count > 0
 }

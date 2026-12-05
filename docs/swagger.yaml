@@ -9,7 +9,12 @@ definitions:
         example: Wulan
         type: string
       password:
+        description: |-
+          Password is optional; when set it must be at least 8 characters. When
+          empty the shared default password is used and the user must change it
+          before they can use the rest of the API.
         example: temporarypass
+        minLength: 8
         type: string
       role_id:
         example: 6
@@ -59,6 +64,7 @@ definitions:
           Password is optional. When empty the shared default password is set and
           the user must change it on their next login.
         example: temporarypass
+        minLength: 8
         type: string
     type: object
   endpoint.SignupRequest:

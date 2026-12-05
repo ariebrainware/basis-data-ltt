@@ -20,7 +20,7 @@ type UpdateUserStatusRequest struct {
 type ResetUserPasswordRequest struct {
 	// Password is optional. When empty the shared default password is set and
 	// the user must change it on their next login.
-	Password string `json:"password" example:"temporarypass"`
+	Password string `json:"password" binding:"omitempty,min=8" example:"temporarypass"`
 }
 
 // loadTargetUser parses the :id param and loads that user, responding on error.
@@ -93,7 +93,16 @@ func UpdateUserStatus(c *gin.Context) {
 			deactivatedAt = &now
 		}
 	}
-	if err := db.Model(user).Update("deactivated_at", deactivatedAt).Error; err != nil {
+	err := db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(user).Update("deactivated_at", deactivatedAt).Error; err != nil {
+			return err
+		}
+		if !*req.Active {
+			return revokeUserSessions(tx, user.ID)
+		}
+		return nil
+	})
+	if err != nil {
 		util.CallServerError(c, util.APIErrorParams{Msg: "Failed to update user status", Err: err})
 		return
 	}
@@ -104,7 +113,6 @@ func UpdateUserStatus(c *gin.Context) {
 		util.CallSuccessOK(c, util.APISuccessParams{Msg: "User activated", Data: user})
 		return
 	}
-	invalidateUserSessions(db, user.ID)
 	logAdminUserAction(c, util.EventAccountDeactivated, user, "account deactivated")
 	util.CallSuccessOK(c, util.APISuccessParams{Msg: "User deactivated", Data: user})
 }
@@ -137,9 +145,6 @@ func ResetUserPassword(c *gin.Context) {
 	password := req.Password
 	if usesDefault {
 		password = defaultUserPassword()
-	} else if len(password) < minUserPasswordLength {
-		util.CallUserError(c, util.APIErrorParams{Msg: fmt.Sprintf("Password must be at least %d characters", minUserPasswordLength), Err: fmt.Errorf("password too short")})
-		return
 	}
 
 	db, user, ok := loadTargetUser(c, "Use your profile page to change your own password")
@@ -151,16 +156,22 @@ func ResetUserPassword(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if err := db.Model(user).Updates(map[string]interface{}{
-		"password":        hashed,
-		"password_salt":   salt,
-		"failed_attempts": 0,
-		"locked_until":    nil,
-	}).Error; err != nil {
+	err := db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(user).Updates(map[string]interface{}{
+			"password":             hashed,
+			"password_salt":        salt,
+			"failed_attempts":      0,
+			"locked_until":         nil,
+			"must_change_password": usesDefault,
+		}).Error; err != nil {
+			return err
+		}
+		return revokeUserSessions(tx, user.ID)
+	})
+	if err != nil {
 		util.CallServerError(c, util.APIErrorParams{Msg: "Failed to reset password", Err: err})
 		return
 	}
-	invalidateUserSessions(db, user.ID)
 	logAdminUserAction(c, util.EventPasswordChanged, user, "password reset by admin")
 
 	util.CallSuccessOK(c, util.APISuccessParams{

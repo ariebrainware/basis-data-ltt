@@ -125,6 +125,15 @@ accounts come from therapist registration. When `password` is omitted the
 shared default password is used and the user must change it on first login.
 A given password must be at least 8 characters.
 
+### Forced password change
+
+While an account uses the shared default password (`must_change_password` on
+the user, also returned by login) the API only accepts `GET /user/:id`,
+`PATCH /user`, `POST /verify-password` and `DELETE /logout`. Any other request
+returns 403 with `"error": "password change required"`. Setting a new password
+with `PATCH /user` clears the flag and logs the user out so they sign in with
+the new password.
+
 ### Deactivating an account and resetting a password (Admin only)
 
 - `PATCH /user/:id/status` with `{"active": false}` deactivates an account: the
@@ -142,7 +151,9 @@ An admin cannot deactivate or reset their own account.
 
 `PATCH /user/:id/role` (Admin only) with body `{"role_id": 6}`. The user's
 sessions are revoked so the new permissions apply on their next login. An admin
-cannot change their own role.
+cannot change their own role. Role 3 (Therapist) can only be given to a user who
+already has a therapist record with the same email; otherwise register them as
+a therapist.
 
 ## Response Format
 
