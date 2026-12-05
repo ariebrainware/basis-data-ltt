@@ -78,7 +78,8 @@ func UpdateUserRole(c *gin.Context) {
 			return
 		}
 		// Sessions cache "userID:roleID", so revoke them to apply the new role.
-		invalidateUserSessions(db, user.ID)
+user.RoleID = req.RoleID
+		invalidateUserSessions(db, user.ID
 	}
 
 	util.CallSuccessOK(c, util.APISuccessParams{Msg: "Role updated", Data: user})
