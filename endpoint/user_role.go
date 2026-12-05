@@ -100,7 +100,7 @@ type CreateUserRequest struct {
 	Name     string `json:"name" binding:"required" example:"Wulan"`
 	Email    string `json:"email" binding:"required,email" example:"wulan@example.com"`
 	RoleID   uint32 `json:"role_id" binding:"required" example:"6"`
-	Password string `json:"password" example:"temporarypass"`
+Password string `json:"password" binding:"omitempty,min=8" example:"temporarypass"`
 }
 
 // CreateUser godoc
