@@ -135,6 +135,8 @@ Run the server and open:
 http://localhost:19091/swagger/index.html
 ```
 
+Swagger is served only when `APPENV` is `local`, `development`, `dev` or `test`. In any other environment (including production) it returns 404 unless you set `ENABLE_SWAGGER=true`. Set `ENABLE_SWAGGER=false` to turn it off locally.
+
 API docs are generated with `swag` from code annotations. To regenerate docs locally:
 
 ```bash

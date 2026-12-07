@@ -181,7 +181,11 @@ func registerPublicRoutes(r *gin.Engine, cfg *config.Config) {
 		c.JSON(http.StatusOK, gin.H{"message": fmt.Sprintf("Welcome to %s!", cfg.AppName)})
 	})
 
-	r.GET("/swagger/*any", ginSwagger.WrapHandler(swaggerFiles.Handler))
+	// Swagger exposes the full API map, so it is opt-in: never served in
+	// production unless ENABLE_SWAGGER=true is set explicitly.
+	if isSwaggerEnabled(cfg.AppEnv) {
+		r.GET("/swagger/*any", ginSwagger.WrapHandler(swaggerFiles.Handler))
+	}
 	r.POST("/patient", endpoint.CreatePatient)
 	r.POST("/patient/upload", endpoint.UploadAttachment)
 
@@ -389,6 +393,23 @@ func startServer(srv *http.Server) {
 	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		log.Fatalf("error starting HTTP server: %v", err)
 	}
+}
+
+// isSwaggerEnabled reports whether the Swagger UI should be served. It is on
+// by default only for local development and tests; any other APPENV
+// (production, staging, or an unset value) needs ENABLE_SWAGGER=true.
+func isSwaggerEnabled(appEnv string) bool {
+	switch os.Getenv("ENABLE_SWAGGER") {
+	case "true":
+		return true
+	case "false":
+		return false
+	}
+	switch appEnv {
+	case "local", "development", "dev", "test":
+		return true
+	}
+	return false
 }
 
 // isTLSEnabled returns whether TLS should be used and the cert/key paths
