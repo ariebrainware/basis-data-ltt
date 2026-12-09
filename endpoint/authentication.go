@@ -6,7 +6,6 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"fmt"
-	"net/http"
 	"os"
 	"strings"
 	"time"
@@ -25,8 +24,14 @@ type LoginRequest struct {
 	Password string `json:"password" binding:"required" example:"password123"`
 }
 
+// TokenDeliveryHeader lets a non-browser API client ask for the session token
+// in the login response body (send "X-Auth-Mode: token"). Browsers get only
+// the HttpOnly cookie, so page scripts never see the token.
+const TokenDeliveryHeader = "X-Auth-Mode"
+
 type LoginResponse struct {
-	Token       string `json:"token" example:"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."`
+	// Token is set only when the request sends X-Auth-Mode: token.
+	Token       string `json:"token,omitempty" example:"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."`
 	Role        string `json:"role" example:"Admin"`
 	UserID      uint   `json:"user_id" example:"1"`
 	TherapistID uint   `json:"therapist_id,omitempty" example:"1"`
@@ -292,12 +297,14 @@ func finalizeLogin(ctx loginContext, user *model.User, plain string) bool {
 	}
 
 	util.LogLoginSuccess(util.LoginParams{UserID: user.ID, Email: user.Email, IP: ctx.CI.IP, UserAgent: ctx.CI.Agent})
-	ctx.C.SetSameSite(http.SameSiteLaxMode)
-	ctx.C.SetCookie("session_token", tokenString, int(time.Until(sessionInfo.Expires).Seconds()), "/", "", true, true)
-	ctx.C.SetCookie("session-token", tokenString, int(time.Until(sessionInfo.Expires).Seconds()), "/", "", true, true)
+	setSessionCookie(ctx.C, tokenString, int(time.Until(sessionInfo.Expires).Seconds()))
 
+	bodyToken := ""
+	if strings.EqualFold(ctx.C.GetHeader(TokenDeliveryHeader), "token") {
+		bodyToken = tokenString
+	}
 	util.CallSuccessOK(ctx.C, util.APISuccessParams{Msg: "Login successful", Data: LoginResponse{
-		Token:              tokenString,
+		Token:              bodyToken,
 		Role:               role.Name,
 		UserID:             user.ID,
 		TherapistID:        therapistID,
@@ -464,21 +471,7 @@ func recordSession(db *gorm.DB, info SessionInfo) (model.Session, error) {
 // @Failure      500 {object} util.APIResponse "Server error"
 // @Router       /logout [delete]
 func Logout(c *gin.Context) {
-	// Extract the session-token from header, cookie, or query
-	sessionToken := c.GetHeader("session-token")
-	if sessionToken == "" {
-		if cookie, err := c.Cookie("session_token"); err == nil && cookie != "" {
-			sessionToken = cookie
-		}
-	}
-	if sessionToken == "" {
-		if cookie, err := c.Cookie("session-token"); err == nil && cookie != "" {
-			sessionToken = cookie
-		}
-	}
-	if sessionToken == "" {
-		sessionToken = c.Query("token")
-	}
+	sessionToken, _ := middleware.SessionTokenFromRequest(c)
 	if sessionToken == "" {
 		util.CallUserNotAuthorized(c, util.APIErrorParams{
 			Msg: "Session token not provided",
@@ -530,8 +523,7 @@ func Logout(c *gin.Context) {
 	}
 
 	// Clear session cookies
-	c.SetCookie("session_token", "", -1, "/", "", true, true)
-	c.SetCookie("session-token", "", -1, "/", "", true, true)
+	clearSessionCookies(c)
 
 	// Respond with a success message
 	util.CallSuccessOK(c, util.APISuccessParams{

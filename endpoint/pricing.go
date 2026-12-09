@@ -185,7 +185,11 @@ func GetPricingInfo(c *gin.Context) {
 
 func resolveTherapistID(c *gin.Context, db *gorm.DB, req model.TreatementRequest) (uint, error) {
 	if roleID, ok := middleware.GetRoleID(c); ok && roleID == model.RoleTherapist {
-		return getTherapistIDFromSession(db, c.GetHeader("session-token"))
+		userID, ok := middleware.GetUserID(c)
+		if !ok {
+			return 0, fmt.Errorf("session not found")
+		}
+		return therapistIDForUser(db, userID)
 	}
 
 	if req.TherapistID == 0 {

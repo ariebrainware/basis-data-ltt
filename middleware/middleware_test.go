@@ -458,7 +458,7 @@ func TestValidateLoginToken_DBFallback_ExpiredSession(t *testing.T) {
 	}
 }
 
-func TestValidateLoginToken_QueryParamAndBearerToken(t *testing.T) {
+func TestValidateLoginToken_BearerAndCookieToken(t *testing.T) {
 	config.ResetRedisClientForTest()
 	defer config.ResetRedisClientForTest()
 
@@ -469,18 +469,6 @@ func TestValidateLoginToken_QueryParamAndBearerToken(t *testing.T) {
 		url     string
 		headers map[string]string
 	}{
-		{
-			name: "token query param",
-			url:  "/test?token=valid-query-token",
-		},
-		{
-			name: "session_token query param",
-			url:  "/test?session_token=valid-query-token",
-		},
-		{
-			name: "session-token query param",
-			url:  "/test?session-token=valid-query-token",
-		},
 		{
 			name:    "Authorization Bearer header",
 			url:     "/test",
@@ -517,4 +505,62 @@ func TestValidateLoginToken_QueryParamAndBearerToken(t *testing.T) {
 			assert.Equal(t, http.StatusOK, w.Code)
 		})
 	}
+}
+
+func TestValidateLoginToken_RejectsQueryParamToken(t *testing.T) {
+	config.ResetRedisClientForTest()
+	defer config.ResetRedisClientForTest()
+
+	db, _, _ := newTestDBWithUserSession(t, testSessionParams{roleID: 1, token: "valid-query-token"})
+	for _, q := range []string{"token", "session_token", "session-token"} {
+		w := httptest.NewRecorder()
+		_, r := gin.CreateTestContext(w)
+		r.Use(DatabaseMiddleware(db))
+		r.GET("/test", ValidateLoginToken(), func(c *gin.Context) { c.Status(http.StatusOK) })
+		r.ServeHTTP(w, httptest.NewRequest("GET", "/test?"+q+"=valid-query-token", nil))
+		assert.Equal(t, http.StatusUnauthorized, w.Code, "query param %s must not authenticate", q)
+	}
+}
+
+func TestValidateLoginToken_CookieWritesNeedAllowedOrigin(t *testing.T) {
+	config.ResetRedisClientForTest()
+	defer config.ResetRedisClientForTest()
+	t.Setenv("CORSALLOWORIGIN", "https://app.example.com")
+
+	db, _, _ := newTestDBWithUserSession(t, testSessionParams{roleID: 1, token: "csrf-token"})
+	cases := []struct {
+		name    string
+		headers map[string]string
+		want    int
+	}{
+		{"cookie, allowed origin", map[string]string{"Cookie": "session_token=csrf-token", "Origin": "https://app.example.com"}, http.StatusOK},
+		{"cookie, allowed referer", map[string]string{"Cookie": "session_token=csrf-token", "Referer": "https://app.example.com/patient"}, http.StatusOK},
+		{"cookie, foreign origin", map[string]string{"Cookie": "session_token=csrf-token", "Origin": "https://evil.example"}, http.StatusForbidden},
+		{"cookie, no origin", map[string]string{"Cookie": "session_token=csrf-token"}, http.StatusForbidden},
+		{"header token, no origin", map[string]string{"session-token": "csrf-token"}, http.StatusOK},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			_, r := gin.CreateTestContext(w)
+			r.Use(DatabaseMiddleware(db))
+			r.PATCH("/test", ValidateLoginToken(), func(c *gin.Context) { c.Status(http.StatusOK) })
+			req := httptest.NewRequest("PATCH", "/test", nil)
+			for k, v := range tc.headers {
+				req.Header.Set(k, v)
+			}
+			r.ServeHTTP(w, req)
+			assert.Equal(t, tc.want, w.Code)
+		})
+	}
+
+	// Reads with a cookie need no origin check.
+	w := httptest.NewRecorder()
+	_, r := gin.CreateTestContext(w)
+	r.Use(DatabaseMiddleware(db))
+	r.GET("/test", ValidateLoginToken(), func(c *gin.Context) { c.Status(http.StatusOK) })
+	req := httptest.NewRequest("GET", "/test", nil)
+	req.Header.Set("Cookie", "session_token=csrf-token")
+	r.ServeHTTP(w, req)
+	assert.Equal(t, http.StatusOK, w.Code)
 }

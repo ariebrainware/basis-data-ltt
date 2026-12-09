@@ -1,6 +1,7 @@
 package endpoint
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/base64"
 	"fmt"
@@ -148,7 +149,12 @@ func ListPatients(c *gin.Context) {
 		return
 	}
 
-	patients, totalPatient, err := fetchPatients(db, query)
+	scoped, ok := scopePatientsForCaller(c, db)
+	if !ok {
+		return
+	}
+
+	patients, totalPatient, err := fetchPatients(scoped, query)
 	if err != nil {
 		util.CallServerError(c, util.APIErrorParams{
 			Msg: "Failed to retrieve patients",
@@ -319,9 +325,22 @@ func buildPatientModel(req createPatientRequest, patientCode string, phoneNumber
 	}
 }
 
+const maxSignatureBytes = 1 << 20
+
+// maxSignatureEncodedLen is the base64 length of maxSignatureBytes plus room
+// for a "data:image/png;base64," prefix.
+const maxSignatureEncodedLen = (maxSignatureBytes+2)/3*4 + 64
+
+var pngMagic = []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'}
+
 func saveSignatureFile(base64Data string) (string, error) {
 	if base64Data == "" {
 		return "", nil
+	}
+
+	// Reject oversized input before decoding allocates the decoded buffer.
+	if len(base64Data) > maxSignatureEncodedLen {
+		return "", fmt.Errorf("signature image exceeds %d bytes", maxSignatureBytes)
 	}
 
 	// The base64Data can be a data-url: "data:image/png;base64,iVBORw0KGgoAAAANS..."
@@ -335,6 +354,13 @@ func saveSignatureFile(base64Data string) (string, error) {
 	decoded, err := base64.StdEncoding.DecodeString(rawBase64)
 	if err != nil {
 		return "", fmt.Errorf("failed to decode base64 signature: %w", err)
+	}
+	// Signatures are served as .png, so only store real PNG data.
+	if len(decoded) > maxSignatureBytes {
+		return "", fmt.Errorf("signature image exceeds %d bytes", maxSignatureBytes)
+	}
+	if !bytes.HasPrefix(decoded, pngMagic) {
+		return "", fmt.Errorf("signature must be a PNG image")
 	}
 
 	// Ensure the directory exists
@@ -685,7 +711,51 @@ func getPatientByID(c *gin.Context, db *gorm.DB) (string, model.Patient, error) 
 		return "", model.Patient{}, err
 	}
 
+	if err := ensureCallerMayAccessPatient(c, db, patient); err != nil {
+		return "", model.Patient{}, err
+	}
+
 	return id, patient, nil
+}
+
+// scopePatientsForCaller limits a patients query to what the caller may see.
+// Therapists only see the patients they have treated.
+func scopePatientsForCaller(c *gin.Context, db *gorm.DB) (*gorm.DB, bool) {
+	therapistID, isTherapist, err := callerTherapistID(c, db)
+	if !isTherapist {
+		return db, true
+	}
+	if err != nil {
+		handleSessionError(c, err)
+		return nil, false
+	}
+	// Session makes the scoped handle safe to reuse for both the list and the count.
+	return scopePatientsToTherapist(db.Model(&model.Patient{}), therapistID).Session(&gorm.Session{}), true
+}
+
+// ensureCallerMayAccessPatient refuses a therapist access to a patient they
+// have never treated. It responds to the client itself when it returns an error.
+func ensureCallerMayAccessPatient(c *gin.Context, db *gorm.DB, patient model.Patient) error {
+	therapistID, isTherapist, err := callerTherapistID(c, db)
+	if !isTherapist {
+		return nil
+	}
+	if err != nil {
+		handleSessionError(c, err)
+		return err
+	}
+	treated, err := therapistHasTreatedPatient(db, therapistID, patient.PatientCode)
+	if err != nil {
+		util.CallServerError(c, util.APIErrorParams{Msg: "Failed to check patient access", Err: err})
+		return err
+	}
+	if !treated {
+		// Same response as a missing patient, so IDs of other patients are not confirmed.
+		err := fmt.Errorf("record not found")
+		util.CallUserError(c, util.APIErrorParams{Msg: "Patient not found", Err: err})
+		return err
+	}
+	return nil
 }
 
 // DeletePatient godoc
@@ -806,6 +876,25 @@ func UploadAttachment(c *gin.Context) {
 		return
 	}
 
+	// This endpoint is public (patient self-registration), so only accept
+	// document and image formats whose content matches the extension. HTML,
+	// SVG and other active content would otherwise be served back to staff.
+	head, err := readUploadHead(file)
+	if err != nil || len(head) == 0 {
+		util.CallUserError(c, util.APIErrorParams{
+			Msg: "Empty files are not allowed",
+			Err: fmt.Errorf("uploaded file is empty"),
+		})
+		return
+	}
+	if !isAllowedPatientAttachmentType(header.Filename, head) {
+		util.CallUserError(c, util.APIErrorParams{
+			Msg: "Invalid file type. Allowed types: pdf, doc, docx, jpeg, png, heic",
+			Err: fmt.Errorf("unsupported file extension or format"),
+		})
+		return
+	}
+
 	dir := "uploads/attachments"
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		util.CallServerError(c, util.APIErrorParams{
@@ -816,8 +905,7 @@ func UploadAttachment(c *gin.Context) {
 	}
 
 	// Generate a unique filename using timestamp and sanitizing original name
-	cleanName := strings.ReplaceAll(header.Filename, " ", "_")
-	filename := fmt.Sprintf("%d_%s", time.Now().UnixNano(), cleanName)
+	filename := fmt.Sprintf("%d_%s", time.Now().UnixNano(), safeUploadName(header.Filename))
 	filePath := filepath.Join(dir, filename)
 
 	if err := c.SaveUploadedFile(header, filePath); err != nil {

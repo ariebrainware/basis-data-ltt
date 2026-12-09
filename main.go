@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -164,11 +165,16 @@ func dropLegacyColumn(db *gorm.DB, model interface{}, columnName, label string) 
 func setupRouter(cfg *config.Config, db *gorm.DB) *gin.Engine {
 	gin.SetMode(cfg.GinMode)
 	r := gin.Default()
+	// By default gin trusts X-Forwarded-For from any peer, which lets a client
+	// pick its own IP and step around the per-IP login rate limit. Only trust
+	// the proxies listed in TRUSTED_PROXIES (comma separated IPs or CIDRs).
+	if err := r.SetTrustedProxies(trustedProxiesFromEnv()); err != nil {
+		log.Fatalf("Invalid TRUSTED_PROXIES: %v", err)
+	}
+	r.Use(middleware.SecurityHeaders())
 	r.Use(middleware.CORSMiddleware())
 	r.Use(middleware.DatabaseMiddleware(db))
 	r.Use(middleware.EndpointCallLogger())
-
-	r.Static("/uploads/signatures", "./uploads/signatures")
 
 	registerPublicRoutes(r, cfg)
 	registerAuthenticatedRoutes(r, cfg)
@@ -181,14 +187,32 @@ func registerPublicRoutes(r *gin.Engine, cfg *config.Config) {
 		c.JSON(http.StatusOK, gin.H{"message": fmt.Sprintf("Welcome to %s!", cfg.AppName)})
 	})
 
-	r.GET("/swagger/*any", ginSwagger.WrapHandler(swaggerFiles.Handler))
-	r.POST("/patient", endpoint.CreatePatient)
-	r.POST("/patient/upload", endpoint.UploadAttachment)
+	// Swagger exposes the full API map, so it is opt-in: never served in
+	// production unless ENABLE_SWAGGER=true is set explicitly.
+	if isSwaggerEnabled(cfg.AppEnv) {
+		r.GET("/swagger/*any", ginSwagger.WrapHandler(swaggerFiles.Handler))
+	}
+	// Patient self-registration is public, so cap its body size and rate.
+	publicRateLimit := middleware.RateLimiter(middleware.RateLimitConfig{Limit: 60, Window: 15 * time.Minute})
+	r.POST("/patient", publicRateLimit, middleware.MaxBodySize(5<<20), endpoint.CreatePatient)
+	r.POST("/patient/upload", publicRateLimit, endpoint.UploadAttachment)
 
 	authRateLimit := middleware.RateLimiter(middleware.RateLimitConfig{Limit: 5, Window: 15 * time.Minute})
 	r.POST("/login", authRateLimit, endpoint.Login)
 	// Public signup is closed: only an Admin can create accounts (POST /user).
 	r.GET("/token/validate", endpoint.ValidateToken)
+}
+
+// trustedProxiesFromEnv returns the proxies listed in TRUSTED_PROXIES, or nil
+// (trust none, use the TCP peer address) when it is unset.
+func trustedProxiesFromEnv() []string {
+	var proxies []string
+	for _, p := range strings.Split(os.Getenv("TRUSTED_PROXIES"), ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			proxies = append(proxies, p)
+		}
+	}
+	return proxies
 }
 
 func registerAuthenticatedRoutes(r *gin.Engine, cfg *config.Config) {
@@ -211,6 +235,8 @@ func registerAuthenticatedRoutes(r *gin.Engine, cfg *config.Config) {
 	auth.GET("/attachments/:filename", sharedFiles, endpoint.DownloadTransactionAttachment)
 	auth.GET("/patient/attachment/:filename", clinicalFiles, endpoint.DownloadTransactionAttachment)
 	auth.GET("/treatment/attachment/:filename", clinicalFiles, endpoint.DownloadTransactionAttachment)
+	// Patient signatures (personal data) require a staff session.
+	auth.GET("/uploads/signatures/:filename", sharedFiles, endpoint.DownloadSignature)
 
 	registerUserRoutes(auth)
 	registerPatientRoutes(auth)
@@ -236,7 +262,9 @@ func registerAuthenticatedRoutes(r *gin.Engine, cfg *config.Config) {
 //   - Back Office: finance and operations (pricing, stock, transactions,
 //     expenses, HR); read-only access to patients, treatments and therapists
 //     for reports and invoices.
-//   - Therapist: their own treatments and patients.
+//   - Therapist: edits only their own treatments; sees the patients they have
+//     treated and those patients' full treatment history (see
+//     endpoint/therapist_scope.go).
 // Deleting patients, treatments, therapists and diseases stays Admin-only.
 
 func registerUserRoutes(auth *gin.RouterGroup) {
@@ -257,7 +285,7 @@ func registerPatientRoutes(auth *gin.RouterGroup) {
 	patient := auth.Group("/patient")
 	patient.GET("", middleware.RequireRole(model.RoleAdmin, model.RoleTherapist, model.RoleFrontDesk, model.RoleBackOffice), endpoint.ListPatients)
 	patient.GET("/:id", middleware.RequireRole(model.RoleAdmin, model.RoleTherapist, model.RoleFrontDesk, model.RoleBackOffice), endpoint.GetPatientInfo)
-	patient.PATCH("/:id", middleware.RequireRole(model.RoleAdmin, model.RoleTherapist, model.RoleFrontDesk), endpoint.UpdatePatient)
+	patient.PATCH("/:id", middleware.RequireRole(model.RoleAdmin, model.RoleTherapist, model.RoleFrontDesk), middleware.MaxBodySize(5<<20), endpoint.UpdatePatient)
 	patient.DELETE("/:id", middleware.RequireRole(model.RoleAdmin), endpoint.DeletePatient)
 }
 
@@ -389,6 +417,23 @@ func startServer(srv *http.Server) {
 	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		log.Fatalf("error starting HTTP server: %v", err)
 	}
+}
+
+// isSwaggerEnabled reports whether the Swagger UI should be served. It is on
+// by default only for local development and tests; any other APPENV
+// (production, staging, or an unset value) needs ENABLE_SWAGGER=true.
+func isSwaggerEnabled(appEnv string) bool {
+	switch os.Getenv("ENABLE_SWAGGER") {
+	case "true":
+		return true
+	case "false":
+		return false
+	}
+	switch appEnv {
+	case "local", "development", "dev", "test":
+		return true
+	}
+	return false
 }
 
 // isTLSEnabled returns whether TLS should be used and the cert/key paths

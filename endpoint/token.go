@@ -23,7 +23,7 @@ import (
 // @Failure      500 {object} util.APIResponse "Server error"
 // @Router       /token/validate [get]
 func ValidateToken(c *gin.Context) {
-	sessionToken := c.GetHeader("session-token")
+	sessionToken, _ := middleware.SessionTokenFromRequest(c)
 	if sessionToken == "" {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid session token"})
 		c.Abort()

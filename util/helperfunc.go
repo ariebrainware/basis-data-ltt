@@ -1,7 +1,12 @@
 package util
 
 import (
+	"database/sql"
+	"database/sql/driver"
+	"errors"
+	"log"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 
@@ -39,7 +44,7 @@ func Contains(d string, dl []string) bool {
 func CallErrorNotFound(c *gin.Context, params APIErrorParams) {
 	response := APIResponse{
 		Success: false,
-		Error:   params.Err.Error(),
+		Error:   clientErrorText(params.Err),
 		Msg:     params.Msg,
 		Data:    map[string]interface{}{},
 	}
@@ -50,18 +55,21 @@ func CallErrorNotFound(c *gin.Context, params APIErrorParams) {
 func CallUserError(c *gin.Context, params APIErrorParams) {
 	response := APIResponse{
 		Success: false,
-		Error:   params.Err.Error(),
+		Error:   clientErrorText(params.Err),
 		Msg:     params.Msg,
 		Data:    map[string]interface{}{},
 	}
 	c.JSON(http.StatusBadRequest, response)
 }
 
-// CallServerError is for return API response server error
+// CallServerError is for return API response server error. The underlying
+// error is logged on the server and never sent to the client, since it can
+// hold SQL, driver or file system details.
 func CallServerError(c *gin.Context, params APIErrorParams) {
+	log.Printf("server error: %s %s: %s: %v", c.Request.Method, c.Request.URL.Path, params.Msg, params.Err)
 	response := APIResponse{
 		Success: false,
-		Error:   params.Err.Error(),
+		Error:   genericServerError,
 		Msg:     params.Msg,
 		Data:    map[string]interface{}{},
 	}
@@ -94,7 +102,7 @@ func CallUserFound(c *gin.Context, params APISuccessParams) {
 func CallUserNotAuthorized(c *gin.Context, params APIErrorParams) {
 	response := APIResponse{
 		Success: false,
-		Error:   params.Err.Error(),
+		Error:   clientErrorText(params.Err),
 		Msg:     params.Msg,
 	}
 	c.JSON(http.StatusUnauthorized, response)
@@ -104,7 +112,7 @@ func CallUserNotAuthorized(c *gin.Context, params APIErrorParams) {
 func CallUserForbidden(c *gin.Context, params APIErrorParams) {
 	response := APIResponse{
 		Success: false,
-		Error:   params.Err.Error(),
+		Error:   clientErrorText(params.Err),
 		Msg:     params.Msg,
 		Data:    map[string]interface{}{},
 	}
@@ -155,4 +163,51 @@ func CalculateAge(dobStr string) int {
 		return 0
 	}
 	return years
+}
+
+const (
+	genericServerError   = "internal server error"
+	genericDatabaseError = "the request could not be completed"
+)
+
+// mysqlErrorPattern matches go-sql-driver messages such as
+// "Error 1062 (23000): Duplicate entry ...".
+var mysqlErrorPattern = regexp.MustCompile(`^Error \d{4}`)
+
+// databaseErrorMarkers are fragments that identify driver or SQL errors.
+var databaseErrorMarkers = []string{
+	"sql", "database is locked", "dial tcp", "connection refused", "broken pipe",
+	"duplicate entry", "constraint", "deadlock", "no such table", "no such column",
+	"unknown column", "invalid connection", "driver: bad connection",
+}
+
+// isDatabaseError reports whether err comes from the database layer.
+func isDatabaseError(err error) bool {
+	if errors.Is(err, driver.ErrBadConn) || errors.Is(err, sql.ErrConnDone) || errors.Is(err, sql.ErrTxDone) {
+		return true
+	}
+	msg := err.Error()
+	if mysqlErrorPattern.MatchString(msg) {
+		return true
+	}
+	lower := strings.ToLower(msg)
+	for _, m := range databaseErrorMarkers {
+		if strings.Contains(lower, m) {
+			return true
+		}
+	}
+	return false
+}
+
+// clientErrorText is the error text a client may see: database errors are
+// replaced by a generic message and logged instead.
+func clientErrorText(err error) string {
+	if err == nil {
+		return ""
+	}
+	if isDatabaseError(err) {
+		log.Printf("database error hidden from client: %v", err)
+		return genericDatabaseError
+	}
+	return err.Error()
 }

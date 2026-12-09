@@ -135,6 +135,8 @@ Run the server and open:
 http://localhost:19091/swagger/index.html
 ```
 
+Swagger is served only when `APPENV` is `local`, `development`, `dev` or `test`. In any other environment (including production) it returns 404 unless you set `ENABLE_SWAGGER=true`. Set `ENABLE_SWAGGER=false` to turn it off locally.
+
 API docs are generated with `swag` from code annotations. To regenerate docs locally:
 
 ```bash
@@ -148,7 +150,7 @@ swag init --parseDependency --parseInternal
 
 Authentication:
 - `POST /user` - create an account (Admin only; public signup is closed)
-- `POST /login` - obtain session token
+- `POST /login` - sets the HttpOnly `session_token` cookie. API clients that need the token itself send `X-Auth-Mode: token` to get it in the response body.
 - `DELETE /logout` - invalidate session (requires `session-token` header)
 - `GET /token/validate` - validate session token
 - `POST /verify-password` - (protected) verify current user's password before allowing password change

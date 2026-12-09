@@ -632,6 +632,7 @@ func TestUpdateTreatment_TherapistOwner_Success(t *testing.T) {
 
 	handler := func(c *gin.Context) {
 		c.Set("role_id", model.RoleTherapist)
+		c.Set("user_id", session.UserID)
 		c.Request.Header.Set("session-token", session.SessionToken)
 		UpdateTreatment(c)
 	}
@@ -674,6 +675,7 @@ func TestUpdateTreatment_TherapistNonOwner_Unauthorized(t *testing.T) {
 
 	handler := func(c *gin.Context) {
 		c.Set("role_id", model.RoleTherapist)
+		c.Set("user_id", session.UserID)
 		c.Request.Header.Set("session-token", session.SessionToken)
 		UpdateTreatment(c)
 	}
@@ -710,6 +712,7 @@ func TestUpdateTreatment_TherapistReassign_Forbidden(t *testing.T) {
 
 	handler := func(c *gin.Context) {
 		c.Set("role_id", model.RoleTherapist)
+		c.Set("user_id", session.UserID)
 		c.Request.Header.Set("session-token", session.SessionToken)
 		UpdateTreatment(c)
 	}
@@ -725,6 +728,40 @@ func TestUpdateTreatment_TherapistReassign_Forbidden(t *testing.T) {
 
 	assert.Equal(t, http.StatusForbidden, w.Code)
 	assert.NoError(t, err)
+}
+
+func TestUpdateTreatment_TherapistMovePatient_Forbidden(t *testing.T) {
+	r, db := setupTreatmentTest(t)
+
+	_, therapist, session := createUserWithSession(db, t, CreateUserSessionOpts{
+		RoleID:          model.RoleTherapist,
+		Email:           "therapist@mover.com",
+		Token:           "mover-token",
+		CreateTherapist: true,
+	})
+	treatment := createTestTreatment(db, t, "UPD004", therapist.ID)
+
+	handler := func(c *gin.Context) {
+		c.Set("role_id", model.RoleTherapist)
+		c.Set("user_id", session.UserID)
+		UpdateTreatment(c)
+	}
+	w, _, err := doRequestWithHandler(r, requestSpec{
+		method:       http.MethodPatch,
+		registerPath: "/treatment/:id",
+		requestPath:  fmt.Sprintf("/treatment/%d", treatment.ID),
+		handler:      handler,
+		// Pointing an owned treatment at another patient would make that
+		// patient visible to the therapist.
+		body:    map[string]interface{}{"patient_code": "SOMEONE-ELSE"},
+		headers: map[string]string{"session-token": session.SessionToken},
+	})
+
+	assert.NoError(t, err)
+	assert.Equal(t, http.StatusForbidden, w.Code)
+	var reloaded model.Treatment
+	assert.NoError(t, db.First(&reloaded, treatment.ID).Error)
+	assert.Equal(t, "UPD004", reloaded.PatientCode)
 }
 
 // Test helper functions
@@ -780,6 +817,7 @@ func TestUpdateTreatment_WithAttachment_Success(t *testing.T) {
 
 	handler := func(c *gin.Context) {
 		c.Set("role_id", model.RoleTherapist)
+		c.Set("user_id", session.UserID)
 		c.Request.Header.Set("session-token", session.SessionToken)
 		UpdateTreatment(c)
 	}

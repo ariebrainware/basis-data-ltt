@@ -264,6 +264,7 @@ func DownloadEmployeeAttachment(c *gin.Context) {
 	if attachment.ContentType != "" {
 		c.Header("Content-Type", attachment.ContentType)
 	}
+	setAttachmentSecurityHeaders(c)
 	c.FileAttachment(path, attachment.FileName)
 }
 

@@ -408,6 +408,12 @@ func updateTherapistInDB(db *gorm.DB, id string, therapist model.Therapist) erro
 	// Save the original value before Updates() modifies the struct in memory.
 	originalIsApproved := existingTherapist.IsApproved
 
+	// Never store a password from the request body as-is: hash it the same
+	// way CreateTherapist does.
+	if therapist.Password != "" {
+		therapist.Password = util.HashPassword(therapist.Password)
+	}
+
 	// First perform a general struct update (non-zero fields), then explicitly
 	// update the `is_approved` column if the caller provided a differing boolean value.
 	if err := db.Model(&existingTherapist).Updates(therapist).Error; err != nil {

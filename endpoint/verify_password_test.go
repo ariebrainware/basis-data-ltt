@@ -111,6 +111,7 @@ func TestVerifyPasswordIntegration(t *testing.T) {
 	rr = httptest.NewRecorder()
 	req, _ = http.NewRequest("POST", "/login", bytesNewBuffer(b))
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(endpoint.TokenDeliveryHeader, "token")
 	r.ServeHTTP(rr, req)
 	if rr.Code != http.StatusOK {
 		t.Fatalf("login failed: %d body=%s", rr.Code, rr.Body.String())

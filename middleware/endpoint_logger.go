@@ -2,6 +2,8 @@ package middleware
 
 import (
 	"fmt"
+	"net/url"
+	"strings"
 	"time"
 
 	"github.com/ariebrainware/basis-data-ltt/util"
@@ -33,7 +35,7 @@ func EndpointCallLogger() gin.HandlerFunc {
 			"raw_path":    c.Request.URL.Path,
 			"status":      status,
 			"duration_ms": duration.Milliseconds(),
-			"query":       c.Request.URL.RawQuery,
+			"query":       redactedQuery(c.Request.URL.Query()),
 		}
 		if userID != 0 {
 			details["user_id"] = userID
@@ -60,4 +62,24 @@ func EndpointCallLogger() gin.HandlerFunc {
 			Details:   details,
 		})
 	}
+}
+
+// sensitiveQueryParams are query parameters that may carry credentials. They are masked before the query is written to the security log.
+var sensitiveQueryParams = map[string]bool{
+	"token":         true,
+	"session_token": true,
+	"session-token": true,
+	"password":      true,
+}
+
+func redactedQuery(values url.Values) string {
+	if len(values) == 0 {
+		return ""
+	}
+	for key := range values {
+		if sensitiveQueryParams[strings.ToLower(key)] {
+			values[key] = []string{"REDACTED"}
+		}
+	}
+	return values.Encode()
 }
