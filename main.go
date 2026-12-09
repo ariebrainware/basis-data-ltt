@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -164,6 +165,13 @@ func dropLegacyColumn(db *gorm.DB, model interface{}, columnName, label string) 
 func setupRouter(cfg *config.Config, db *gorm.DB) *gin.Engine {
 	gin.SetMode(cfg.GinMode)
 	r := gin.Default()
+	// By default gin trusts X-Forwarded-For from any peer, which lets a client
+	// pick its own IP and step around the per-IP login rate limit. Only trust
+	// the proxies listed in TRUSTED_PROXIES (comma separated IPs or CIDRs).
+	if err := r.SetTrustedProxies(trustedProxiesFromEnv()); err != nil {
+		log.Fatalf("Invalid TRUSTED_PROXIES: %v", err)
+	}
+	r.Use(middleware.SecurityHeaders())
 	r.Use(middleware.CORSMiddleware())
 	r.Use(middleware.DatabaseMiddleware(db))
 	r.Use(middleware.EndpointCallLogger())
@@ -186,13 +194,27 @@ func registerPublicRoutes(r *gin.Engine, cfg *config.Config) {
 	if isSwaggerEnabled(cfg.AppEnv) {
 		r.GET("/swagger/*any", ginSwagger.WrapHandler(swaggerFiles.Handler))
 	}
-	r.POST("/patient", endpoint.CreatePatient)
-	r.POST("/patient/upload", endpoint.UploadAttachment)
+	// Patient self-registration is public, so cap its body size and rate.
+	publicRateLimit := middleware.RateLimiter(middleware.RateLimitConfig{Limit: 60, Window: 15 * time.Minute})
+	r.POST("/patient", publicRateLimit, middleware.MaxBodySize(5<<20), endpoint.CreatePatient)
+	r.POST("/patient/upload", publicRateLimit, endpoint.UploadAttachment)
 
 	authRateLimit := middleware.RateLimiter(middleware.RateLimitConfig{Limit: 5, Window: 15 * time.Minute})
 	r.POST("/login", authRateLimit, endpoint.Login)
 	// Public signup is closed: only an Admin can create accounts (POST /user).
 	r.GET("/token/validate", endpoint.ValidateToken)
+}
+
+// trustedProxiesFromEnv returns the proxies listed in TRUSTED_PROXIES, or nil
+// (trust none, use the TCP peer address) when it is unset.
+func trustedProxiesFromEnv() []string {
+	var proxies []string
+	for _, p := range strings.Split(os.Getenv("TRUSTED_PROXIES"), ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			proxies = append(proxies, p)
+		}
+	}
+	return proxies
 }
 
 func registerAuthenticatedRoutes(r *gin.Engine, cfg *config.Config) {

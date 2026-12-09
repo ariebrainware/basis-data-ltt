@@ -1,6 +1,7 @@
 package endpoint
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/base64"
 	"fmt"
@@ -319,6 +320,10 @@ func buildPatientModel(req createPatientRequest, patientCode string, phoneNumber
 	}
 }
 
+const maxSignatureBytes = 1 << 20
+
+var pngMagic = []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'}
+
 func saveSignatureFile(base64Data string) (string, error) {
 	if base64Data == "" {
 		return "", nil
@@ -335,6 +340,13 @@ func saveSignatureFile(base64Data string) (string, error) {
 	decoded, err := base64.StdEncoding.DecodeString(rawBase64)
 	if err != nil {
 		return "", fmt.Errorf("failed to decode base64 signature: %w", err)
+	}
+	// Signatures are served publicly as .png, so only store real PNG data.
+	if len(decoded) > maxSignatureBytes {
+		return "", fmt.Errorf("signature image exceeds %d bytes", maxSignatureBytes)
+	}
+	if !bytes.HasPrefix(decoded, pngMagic) {
+		return "", fmt.Errorf("signature must be a PNG image")
 	}
 
 	// Ensure the directory exists
@@ -806,6 +818,25 @@ func UploadAttachment(c *gin.Context) {
 		return
 	}
 
+	// This endpoint is public (patient self-registration), so only accept
+	// document and image formats whose content matches the extension. HTML,
+	// SVG and other active content would otherwise be served back to staff.
+	head, err := readUploadHead(file)
+	if err != nil || len(head) == 0 {
+		util.CallUserError(c, util.APIErrorParams{
+			Msg: "Empty files are not allowed",
+			Err: fmt.Errorf("uploaded file is empty"),
+		})
+		return
+	}
+	if !isAllowedPatientAttachmentType(header.Filename, head) {
+		util.CallUserError(c, util.APIErrorParams{
+			Msg: "Invalid file type. Allowed types: pdf, doc, docx, jpeg, png, heic",
+			Err: fmt.Errorf("unsupported file extension or format"),
+		})
+		return
+	}
+
 	dir := "uploads/attachments"
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		util.CallServerError(c, util.APIErrorParams{
@@ -816,8 +847,7 @@ func UploadAttachment(c *gin.Context) {
 	}
 
 	// Generate a unique filename using timestamp and sanitizing original name
-	cleanName := strings.ReplaceAll(header.Filename, " ", "_")
-	filename := fmt.Sprintf("%d_%s", time.Now().UnixNano(), cleanName)
+	filename := fmt.Sprintf("%d_%s", time.Now().UnixNano(), safeUploadName(header.Filename))
 	filePath := filepath.Join(dir, filename)
 
 	if err := c.SaveUploadedFile(header, filePath); err != nil {

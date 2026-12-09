@@ -180,6 +180,28 @@ func CORSMiddleware() gin.HandlerFunc {
 	}
 }
 
+// SecurityHeaders sets response headers that apply to every API response.
+func SecurityHeaders() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		h := c.Writer.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Referrer-Policy", "no-referrer")
+		c.Next()
+	}
+}
+
+// MaxBodySize caps the request body for routes that read JSON, so a public
+// endpoint cannot be made to buffer an unbounded payload.
+func MaxBodySize(limit int64) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if c.Request.Body != nil {
+			c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, limit)
+		}
+		c.Next()
+	}
+}
+
 // DatabaseMiddleware injects the database connection into the context
 func DatabaseMiddleware(db *gorm.DB) gin.HandlerFunc {
 	return func(c *gin.Context) {

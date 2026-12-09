@@ -654,8 +654,7 @@ func UploadTransactionAttachment(c *gin.Context) {
 		return
 	}
 
-	cleanName := filepath.Base(strings.ReplaceAll(header.Filename, " ", "_"))
-	filename := fmt.Sprintf("%d_%s", time.Now().UnixNano(), cleanName)
+	filename := fmt.Sprintf("%d_%s", time.Now().UnixNano(), safeUploadName(header.Filename))
 	filePath := filepath.Join(dir, filename)
 
 	if err := c.SaveUploadedFile(header, filePath); err != nil {
@@ -756,7 +755,7 @@ func DownloadTransactionAttachment(c *gin.Context) {
 		primaryPath, err := resolveAttachmentPath("storage/attachments", safeFilename)
 		if err == nil {
 			if fi, statErr := os.Stat(primaryPath); statErr == nil && !fi.IsDir() {
-				c.File(primaryPath)
+				serveAttachmentFile(c, primaryPath)
 				return
 			}
 		}
@@ -767,7 +766,7 @@ func DownloadTransactionAttachment(c *gin.Context) {
 	if err == nil {
 		if fi, statErr := os.Stat(legacyPath); statErr == nil && !fi.IsDir() {
 			if financeAccess || !isTransactionAttachment(c, safeFilename) {
-				c.File(legacyPath)
+				serveAttachmentFile(c, legacyPath)
 				return
 			}
 		}
