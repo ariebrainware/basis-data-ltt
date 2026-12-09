@@ -149,7 +149,12 @@ func ListPatients(c *gin.Context) {
 		return
 	}
 
-	patients, totalPatient, err := fetchPatients(db, query)
+	scoped, ok := scopePatientsForCaller(c, db)
+	if !ok {
+		return
+	}
+
+	patients, totalPatient, err := fetchPatients(scoped, query)
 	if err != nil {
 		util.CallServerError(c, util.APIErrorParams{
 			Msg: "Failed to retrieve patients",
@@ -697,7 +702,51 @@ func getPatientByID(c *gin.Context, db *gorm.DB) (string, model.Patient, error) 
 		return "", model.Patient{}, err
 	}
 
+	if err := ensureCallerMayAccessPatient(c, db, patient); err != nil {
+		return "", model.Patient{}, err
+	}
+
 	return id, patient, nil
+}
+
+// scopePatientsForCaller limits a patients query to what the caller may see.
+// Therapists only see the patients they have treated.
+func scopePatientsForCaller(c *gin.Context, db *gorm.DB) (*gorm.DB, bool) {
+	therapistID, isTherapist, err := callerTherapistID(c, db)
+	if !isTherapist {
+		return db, true
+	}
+	if err != nil {
+		handleSessionError(c, err)
+		return nil, false
+	}
+	// Session makes the scoped handle safe to reuse for both the list and the count.
+	return scopePatientsToTherapist(db.Model(&model.Patient{}), therapistID).Session(&gorm.Session{}), true
+}
+
+// ensureCallerMayAccessPatient refuses a therapist access to a patient they
+// have never treated. It responds to the client itself when it returns an error.
+func ensureCallerMayAccessPatient(c *gin.Context, db *gorm.DB, patient model.Patient) error {
+	therapistID, isTherapist, err := callerTherapistID(c, db)
+	if !isTherapist {
+		return nil
+	}
+	if err != nil {
+		handleSessionError(c, err)
+		return err
+	}
+	treated, err := therapistHasTreatedPatient(db, therapistID, patient.PatientCode)
+	if err != nil {
+		util.CallServerError(c, util.APIErrorParams{Msg: "Failed to check patient access", Err: err})
+		return err
+	}
+	if !treated {
+		// Same response as a missing patient, so IDs of other patients are not confirmed.
+		err := fmt.Errorf("record not found")
+		util.CallUserError(c, util.APIErrorParams{Msg: "Patient not found", Err: err})
+		return err
+	}
+	return nil
 }
 
 // DeletePatient godoc

@@ -262,7 +262,9 @@ func registerAuthenticatedRoutes(r *gin.Engine, cfg *config.Config) {
 //   - Back Office: finance and operations (pricing, stock, transactions,
 //     expenses, HR); read-only access to patients, treatments and therapists
 //     for reports and invoices.
-//   - Therapist: their own treatments and patients.
+//   - Therapist: edits only their own treatments; sees the patients they have
+//     treated and those patients' full treatment history (see
+//     endpoint/therapist_scope.go).
 // Deleting patients, treatments, therapists and diseases stays Admin-only.
 
 func registerUserRoutes(auth *gin.RouterGroup) {

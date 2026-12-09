@@ -632,6 +632,7 @@ func TestUpdateTreatment_TherapistOwner_Success(t *testing.T) {
 
 	handler := func(c *gin.Context) {
 		c.Set("role_id", model.RoleTherapist)
+		c.Set("user_id", session.UserID)
 		c.Request.Header.Set("session-token", session.SessionToken)
 		UpdateTreatment(c)
 	}
@@ -674,6 +675,7 @@ func TestUpdateTreatment_TherapistNonOwner_Unauthorized(t *testing.T) {
 
 	handler := func(c *gin.Context) {
 		c.Set("role_id", model.RoleTherapist)
+		c.Set("user_id", session.UserID)
 		c.Request.Header.Set("session-token", session.SessionToken)
 		UpdateTreatment(c)
 	}
@@ -710,6 +712,7 @@ func TestUpdateTreatment_TherapistReassign_Forbidden(t *testing.T) {
 
 	handler := func(c *gin.Context) {
 		c.Set("role_id", model.RoleTherapist)
+		c.Set("user_id", session.UserID)
 		c.Request.Header.Set("session-token", session.SessionToken)
 		UpdateTreatment(c)
 	}
@@ -780,6 +783,7 @@ func TestUpdateTreatment_WithAttachment_Success(t *testing.T) {
 
 	handler := func(c *gin.Context) {
 		c.Set("role_id", model.RoleTherapist)
+		c.Set("user_id", session.UserID)
 		c.Request.Header.Set("session-token", session.SessionToken)
 		UpdateTreatment(c)
 	}
