@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/ariebrainware/basis-data-ltt/model"
@@ -50,5 +51,12 @@ func TestDownloadSignature(t *testing.T) {
 			assert.Equal(t, "nosniff", w.Header().Get("X-Content-Type-Options"))
 			assert.Equal(t, fmt.Sprint(len(png)), w.Header().Get("Content-Length"))
 		}
+	}
+}
+
+func TestSaveSignatureFile_RejectsOversizedInputBeforeDecoding(t *testing.T) {
+	huge := "data:image/png;base64," + strings.Repeat("A", maxSignatureEncodedLen)
+	if _, err := saveSignatureFile(huge); err == nil {
+		t.Fatal("expected oversized signature to be rejected")
 	}
 }

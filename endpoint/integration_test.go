@@ -36,6 +36,9 @@ func doRequest(r http.Handler, params requestParams) (*httptest.ResponseRecorder
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if params.path == "/login" {
+		req.Header.Set(endpoint.TokenDeliveryHeader, "token")
+	}
 	for k, v := range params.headers {
 		req.Header.Set(k, v)
 	}

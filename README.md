@@ -150,7 +150,7 @@ swag init --parseDependency --parseInternal
 
 Authentication:
 - `POST /user` - create an account (Admin only; public signup is closed)
-- `POST /login` - obtain session token
+- `POST /login` - sets the HttpOnly `session_token` cookie. API clients that need the token itself send `X-Auth-Mode: token` to get it in the response body.
 - `DELETE /logout` - invalidate session (requires `session-token` header)
 - `GET /token/validate` - validate session token
 - `POST /verify-password` - (protected) verify current user's password before allowing password change

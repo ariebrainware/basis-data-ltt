@@ -285,7 +285,7 @@ func registerPatientRoutes(auth *gin.RouterGroup) {
 	patient := auth.Group("/patient")
 	patient.GET("", middleware.RequireRole(model.RoleAdmin, model.RoleTherapist, model.RoleFrontDesk, model.RoleBackOffice), endpoint.ListPatients)
 	patient.GET("/:id", middleware.RequireRole(model.RoleAdmin, model.RoleTherapist, model.RoleFrontDesk, model.RoleBackOffice), endpoint.GetPatientInfo)
-	patient.PATCH("/:id", middleware.RequireRole(model.RoleAdmin, model.RoleTherapist, model.RoleFrontDesk), endpoint.UpdatePatient)
+	patient.PATCH("/:id", middleware.RequireRole(model.RoleAdmin, model.RoleTherapist, model.RoleFrontDesk), middleware.MaxBodySize(5<<20), endpoint.UpdatePatient)
 	patient.DELETE("/:id", middleware.RequireRole(model.RoleAdmin), endpoint.DeletePatient)
 }
 

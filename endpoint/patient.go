@@ -327,11 +327,20 @@ func buildPatientModel(req createPatientRequest, patientCode string, phoneNumber
 
 const maxSignatureBytes = 1 << 20
 
+// maxSignatureEncodedLen is the base64 length of maxSignatureBytes plus room
+// for a "data:image/png;base64," prefix.
+const maxSignatureEncodedLen = (maxSignatureBytes+2)/3*4 + 64
+
 var pngMagic = []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'}
 
 func saveSignatureFile(base64Data string) (string, error) {
 	if base64Data == "" {
 		return "", nil
+	}
+
+	// Reject oversized input before decoding allocates the decoded buffer.
+	if len(base64Data) > maxSignatureEncodedLen {
+		return "", fmt.Errorf("signature image exceeds %d bytes", maxSignatureBytes)
 	}
 
 	// The base64Data can be a data-url: "data:image/png;base64,iVBORw0KGgoAAAANS..."
@@ -346,7 +355,7 @@ func saveSignatureFile(base64Data string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("failed to decode base64 signature: %w", err)
 	}
-	// Signatures are served publicly as .png, so only store real PNG data.
+	// Signatures are served as .png, so only store real PNG data.
 	if len(decoded) > maxSignatureBytes {
 		return "", fmt.Errorf("signature image exceeds %d bytes", maxSignatureBytes)
 	}

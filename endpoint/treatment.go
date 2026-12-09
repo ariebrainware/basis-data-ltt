@@ -547,6 +547,15 @@ func UpdateTreatment(c *gin.Context) {
 				})
 				return
 			}
+			// Patient access is derived from a therapist's treatments, so moving
+			// one to another patient would grant access to that patient.
+			if updates.PatientCode != "" && updates.PatientCode != existingTreatment.PatientCode {
+				util.CallUserForbidden(c, util.APIErrorParams{
+					Msg: "You cannot move this treatment to another patient",
+					Err: fmt.Errorf("therapist cannot change patient_code from %s to %s", existingTreatment.PatientCode, updates.PatientCode),
+				})
+				return
+			}
 		}
 	}
 
