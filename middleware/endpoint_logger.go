@@ -64,9 +64,7 @@ func EndpointCallLogger() gin.HandlerFunc {
 	}
 }
 
-// sensitiveQueryParams are query parameters that carry credentials (the
-// session token is accepted as ?token= for attachment links). They are
-// masked before the query is written to the security log.
+// sensitiveQueryParams are query parameters that may carry credentials. They are masked before the query is written to the security log.
 var sensitiveQueryParams = map[string]bool{
 	"token":         true,
 	"session_token": true,
