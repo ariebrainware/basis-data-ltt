@@ -176,8 +176,6 @@ func setupRouter(cfg *config.Config, db *gorm.DB) *gin.Engine {
 	r.Use(middleware.DatabaseMiddleware(db))
 	r.Use(middleware.EndpointCallLogger())
 
-	r.Static("/uploads/signatures", "./uploads/signatures")
-
 	registerPublicRoutes(r, cfg)
 	registerAuthenticatedRoutes(r, cfg)
 
@@ -237,6 +235,8 @@ func registerAuthenticatedRoutes(r *gin.Engine, cfg *config.Config) {
 	auth.GET("/attachments/:filename", sharedFiles, endpoint.DownloadTransactionAttachment)
 	auth.GET("/patient/attachment/:filename", clinicalFiles, endpoint.DownloadTransactionAttachment)
 	auth.GET("/treatment/attachment/:filename", clinicalFiles, endpoint.DownloadTransactionAttachment)
+	// Patient signatures (personal data) require a staff session.
+	auth.GET("/uploads/signatures/:filename", sharedFiles, endpoint.DownloadSignature)
 
 	registerUserRoutes(auth)
 	registerPatientRoutes(auth)

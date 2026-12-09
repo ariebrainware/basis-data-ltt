@@ -3,6 +3,7 @@ package middleware
 import (
 	"context"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/ariebrainware/basis-data-ltt/config"
@@ -23,13 +24,17 @@ type RateLimitConfig struct {
 }
 
 // RateLimiter creates a rate limiting middleware
-func RateLimiter(config RateLimitConfig) gin.HandlerFunc {
-	if config.Limit == 0 {
-		config.Limit = defaultRateLimit
+func RateLimiter(cfg RateLimitConfig) gin.HandlerFunc {
+	if cfg.Limit == 0 {
+		cfg.Limit = defaultRateLimit
 	}
-	if config.Window == 0 {
-		config.Window = defaultRateWindow
+	if cfg.Window == 0 {
+		cfg.Window = defaultRateWindow
 	}
+
+	// Per-process fallback used when Redis is missing or failing, so the
+	// limit still holds (per instance) instead of letting every request in.
+	mem := newMemoryLimiter()
 
 	return func(c *gin.Context) {
 		// Get client identifier (IP address)
@@ -39,18 +44,16 @@ func RateLimiter(config RateLimitConfig) gin.HandlerFunc {
 		// Create rate limit key
 		key := fmt.Sprintf("ratelimit:%s:%s", endpoint, clientIP)
 
-		// Check rate limit
-		allowed, err := checkRateLimit(key, config.Limit, config.Window)
+		allowed, err := checkRateLimit(key, cfg.Limit, cfg.Window)
 		if err != nil {
-			// If rate limiting fails, log the error but allow the request
-			// to prevent denial of service due to Redis unavailability
 			util.LogSecurityEvent(util.SecurityEvent{
 				EventType: util.EventSuspiciousActivity,
 				IP:        clientIP,
-				Message:   fmt.Sprintf("Rate limit check failed: %v", err),
+				Message:   fmt.Sprintf("Rate limit check failed, using in-memory limiter: %v", err),
 			})
-			c.Next()
-			return
+		}
+		if err != nil || config.GetRedisClient() == nil {
+			allowed = mem.allow(key, cfg.Limit, cfg.Window, time.Now())
 		}
 
 		if !allowed {
@@ -74,8 +77,7 @@ func RateLimiter(config RateLimitConfig) gin.HandlerFunc {
 func checkRateLimit(key string, limit int, window time.Duration) (bool, error) {
 	rdb := config.GetRedisClient()
 	if rdb == nil {
-		// If Redis is not available, allow the request
-		// In production, you might want to implement a local in-memory rate limiter
+		// The caller falls back to its in-memory limiter.
 		return true, nil
 	}
 
@@ -122,4 +124,47 @@ func ResetRateLimit(clientIP, endpoint string) error {
 	ctx := context.Background()
 
 	return rdb.Del(ctx, key).Err()
+}
+
+// memoryLimiter is a fixed-window counter kept in process memory.
+type memoryLimiter struct {
+	mu        sync.Mutex
+	entries   map[string]memoryWindow
+	lastSweep time.Time
+}
+
+type memoryWindow struct {
+	count   int
+	expires time.Time
+}
+
+func newMemoryLimiter() *memoryLimiter {
+	return &memoryLimiter{entries: make(map[string]memoryWindow)}
+}
+
+func (m *memoryLimiter) allow(key string, limit int, window time.Duration, now time.Time) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	// Drop expired windows now and then so the map cannot grow without bound.
+	if now.Sub(m.lastSweep) > time.Minute {
+		for k, w := range m.entries {
+			if !now.Before(w.expires) {
+				delete(m.entries, k)
+			}
+		}
+		m.lastSweep = now
+	}
+
+	w, ok := m.entries[key]
+	if !ok || !now.Before(w.expires) {
+		m.entries[key] = memoryWindow{count: 1, expires: now.Add(window)}
+		return true
+	}
+	if w.count >= limit {
+		return false
+	}
+	w.count++
+	m.entries[key] = w
+	return true
 }
