@@ -32,8 +32,10 @@ func DownloadSignature(c *gin.Context) {
 		util.CallErrorNotFound(c, util.APIErrorParams{Msg: "Signature not found", Err: fmt.Errorf("signature not found")})
 	}
 
+	// The stored path is passed as a bound parameter, never spliced into SQL.
+	storedPath := fmt.Sprintf("%s/%s", signatureDir, name)
 	var patient model.Patient
-	err = db.Where("signature_path = ?", signatureDir+"/"+name).First(&patient).Error
+	err = db.Where("signature_path = ?", storedPath).First(&patient).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		notFound()
 		return
