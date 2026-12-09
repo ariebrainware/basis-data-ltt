@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -134,16 +135,15 @@ func setCorsHeaders(c *gin.Context) {
 			allowedOrigin = "*"
 		}
 	} else {
-		allowedOrigins := strings.Split(allowedOriginSetting, ",")
+		allowedOrigins := configuredOrigins()
 		for _, o := range allowedOrigins {
-			o = strings.TrimSpace(o)
 			if o == origin {
 				allowedOrigin = origin
 				break
 			}
 		}
 		if allowedOrigin == "" && len(allowedOrigins) > 0 {
-			allowedOrigin = strings.TrimSpace(allowedOrigins[0])
+			allowedOrigin = allowedOrigins[0]
 		}
 	}
 
@@ -316,39 +316,24 @@ func ValidateLoginToken() gin.HandlerFunc {
 			c.Abort()
 			return
 		}
-		sessionToken := c.GetHeader("session-token")
-		if sessionToken == "" {
-			if cookie, err := c.Cookie("session_token"); err == nil && cookie != "" {
-				sessionToken = cookie
-			}
-		}
-		if sessionToken == "" {
-			if cookie, err := c.Cookie("session-token"); err == nil && cookie != "" {
-				sessionToken = cookie
-			}
-		}
-		if sessionToken == "" {
-			if cookie, err := c.Cookie("token"); err == nil && cookie != "" {
-				sessionToken = cookie
-			}
-		}
-		if sessionToken == "" {
-			sessionToken = c.Query("token")
-		}
-		if sessionToken == "" {
-			sessionToken = c.Query("session_token")
-		}
-		if sessionToken == "" {
-			sessionToken = c.Query("session-token")
-		}
-		if sessionToken == "" {
-			authHeader := c.GetHeader("Authorization")
-			if strings.HasPrefix(authHeader, "Bearer ") {
-				sessionToken = strings.TrimSpace(strings.TrimPrefix(authHeader, "Bearer "))
-			}
-		}
+		sessionToken, fromCookie := SessionTokenFromRequest(c)
 		if sessionToken == "" {
 			unauthorizedSession(c, "Session token not provided", "Session token not provided", fmt.Errorf("session token not provided"))
+			return
+		}
+		// Browsers attach the session cookie to cross-site requests too, so a
+		// cookie-authenticated write must come from an allowed origin (CSRF).
+		if fromCookie && isUnsafeMethod(c.Request.Method) && !requestOriginAllowed(c) {
+			util.LogUnauthorizedAccess(util.UnauthorizedAccessParams{
+				IP:       c.ClientIP(),
+				Resource: c.Request.URL.Path,
+				Reason:   "cross-site request with session cookie blocked",
+			})
+			util.CallUserForbidden(c, util.APIErrorParams{
+				Msg: "Request origin not allowed",
+				Err: fmt.Errorf("origin not allowed"),
+			})
+			c.Abort()
 			return
 		}
 		// First try Redis for fast session validation: key session:<token> -> "userID:roleID"
@@ -416,4 +401,78 @@ var passwordChangeRoutes = map[string]bool{
 
 func allowedDuringPasswordChange(c *gin.Context) bool {
 	return passwordChangeRoutes[c.Request.Method+" "+c.FullPath()]
+}
+
+// SessionCookieName is the HttpOnly cookie that carries the session token.
+const SessionCookieName = "session_token"
+
+// legacySessionCookieNames are older cookie names still accepted on input.
+var legacySessionCookieNames = []string{"session-token", "token"}
+
+// SessionTokenFromRequest returns the session token sent with the request and
+// whether it came from a cookie. Headers (session-token or a Bearer token) are
+// for API clients; the web app relies on the HttpOnly cookie. Tokens in the
+// query string are not accepted: they end up in logs, history and Referer.
+func SessionTokenFromRequest(c *gin.Context) (string, bool) {
+	if t := strings.TrimSpace(c.GetHeader("session-token")); t != "" {
+		return t, false
+	}
+	if h := c.GetHeader("Authorization"); strings.HasPrefix(h, "Bearer ") {
+		if t := strings.TrimSpace(strings.TrimPrefix(h, "Bearer ")); t != "" {
+			return t, false
+		}
+	}
+	for _, name := range append([]string{SessionCookieName}, legacySessionCookieNames...) {
+		if v, err := c.Cookie(name); err == nil && v != "" {
+			return v, true
+		}
+	}
+	return "", false
+}
+
+// configuredOrigins returns the trimmed CORSALLOWORIGIN list.
+func configuredOrigins() []string {
+	var out []string
+	for _, o := range strings.Split(getenvOrDefault("CORSALLOWORIGIN", "http://localhost:3000"), ",") {
+		if o = strings.TrimRight(strings.TrimSpace(o), "/"); o != "" {
+			out = append(out, o)
+		}
+	}
+	return out
+}
+
+func isUnsafeMethod(method string) bool {
+	switch method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions:
+		return false
+	}
+	return true
+}
+
+// requestOriginAllowed checks the Origin header (or, when a browser omits it,
+// the Referer) against CORSALLOWORIGIN. With CORSALLOWORIGIN="*" every origin
+// is accepted, which also disables this CSRF check; do not use "*" in
+// production.
+func requestOriginAllowed(c *gin.Context) bool {
+	allowed := configuredOrigins()
+	for _, o := range allowed {
+		if o == "*" {
+			return true
+		}
+	}
+	origin := c.GetHeader("Origin")
+	if origin == "" || origin == "null" {
+		ref, err := url.Parse(c.GetHeader("Referer"))
+		if err != nil || ref.Scheme == "" || ref.Host == "" {
+			return false
+		}
+		origin = ref.Scheme + "://" + ref.Host
+	}
+	origin = strings.TrimRight(origin, "/")
+	for _, o := range allowed {
+		if strings.EqualFold(o, origin) {
+			return true
+		}
+	}
+	return false
 }
