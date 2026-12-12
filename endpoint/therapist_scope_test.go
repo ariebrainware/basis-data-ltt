@@ -14,6 +14,7 @@ import (
 )
 
 // scopeFixture: therapist A treated patient P-A; therapist B treated P-A and P-B.
+// Therapists read everything but edit only their own records.
 type scopeFixture struct {
 	db       *gorm.DB
 	r        *gin.Engine
@@ -60,7 +61,7 @@ func listCodes(t *testing.T, resp map[string]interface{}, key string) []string {
 	return codes
 }
 
-func TestTherapistSeesOnlyOwnPatients(t *testing.T) {
+func TestTherapistSeesAllPatients(t *testing.T) {
 	f := setupScopeFixture(t)
 	w, resp, err := doRequestWithHandler(f.r, requestSpec{
 		method: http.MethodGet, registerPath: "/patient", requestPath: "/patient",
@@ -68,12 +69,14 @@ func TestTherapistSeesOnlyOwnPatients(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusOK, w.Code)
-	assert.Equal(t, []string{"SCA001"}, listCodes(t, resp, "patients"))
+	assert.Equal(t, []string{"SCA001", "SCB001"}, listCodes(t, resp, "patients"))
 	data := resp["data"].(map[string]interface{})
-	assert.EqualValues(t, 1, data["total"])
+	assert.EqualValues(t, 2, data["total"])
 }
 
-func TestTherapistSeesFullHistoryOfOwnPatientsOnly(t *testing.T) {
+// Issue #338: a therapist sees treatments handled by other therapists too,
+// including patients they have never treated.
+func TestTherapistSeesAllTreatments(t *testing.T) {
 	f := setupScopeFixture(t)
 	w, resp, err := doRequestWithHandler(f.r, requestSpec{
 		method: http.MethodGet, registerPath: "/treatment", requestPath: "/treatment",
@@ -81,11 +84,10 @@ func TestTherapistSeesFullHistoryOfOwnPatientsOnly(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusOK, w.Code)
-	// Both sessions of P-A (A's and B's), none of P-B.
-	assert.Equal(t, []string{"SCA001", "SCA001"}, listCodes(t, resp, "treatments"))
+	assert.Equal(t, []string{"SCA001", "SCA001", "SCB001"}, listCodes(t, resp, "treatments"))
 }
 
-func TestTherapistCannotReadOrEditOtherPatient(t *testing.T) {
+func TestTherapistCanReadButNotEditOtherPatient(t *testing.T) {
 	f := setupScopeFixture(t)
 	w, _, err := doRequestWithHandler(f.r, requestSpec{
 		method: http.MethodGet, registerPath: "/patient/:id",
@@ -93,7 +95,7 @@ func TestTherapistCannotReadOrEditOtherPatient(t *testing.T) {
 		handler:     asTherapist(f.userA, GetPatientInfo),
 	})
 	require.NoError(t, err)
-	assert.Equal(t, http.StatusBadRequest, w.Code)
+	assert.Equal(t, http.StatusOK, w.Code)
 
 	w, _, err = doRequestWithHandler(f.r, requestSpec{
 		method: http.MethodPatch, registerPath: "/patient/:id",
@@ -107,11 +109,12 @@ func TestTherapistCannotReadOrEditOtherPatient(t *testing.T) {
 	f.db.First(&pb, f.patientB.ID)
 	assert.NotEqual(t, "changed", pb.Job)
 
-	// Own patient still works (route already registered above).
+	// Own patient can still be edited (route already registered above).
 	w, _, err = performRequest(f.r, requestSpec{
-		method: http.MethodGet, registerPath: "/patient/:id",
+		method: http.MethodPatch, registerPath: "/patient/:id",
 		requestPath: fmt.Sprintf("/patient/%d", f.patientA.ID),
-		handler:     asTherapist(f.userA, GetPatientInfo),
+		handler:     asTherapist(f.userA, UpdatePatient),
+		body:        map[string]interface{}{"job": "changed"},
 	})
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusOK, w.Code)

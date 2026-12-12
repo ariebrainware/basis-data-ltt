@@ -47,27 +47,6 @@ func callerTherapistID(c *gin.Context, db *gorm.DB) (therapistID uint, isTherapi
 	return id, true, err
 }
 
-// treatedPatientCodes is a subquery of the patient codes a therapist has at
-// least one treatment with.
-func treatedPatientCodes(db *gorm.DB, therapistID uint) *gorm.DB {
-	return db.Session(&gorm.Session{NewDB: true}).
-		Table("treatments").
-		Select("patient_code").
-		Where("therapist_id = ? AND deleted_at IS NULL", therapistID)
-}
-
-// scopePatientsToTherapist limits a patients query to the therapist's patients.
-func scopePatientsToTherapist(query *gorm.DB, therapistID uint) *gorm.DB {
-	return query.Where("patients.patient_code IN (?)", treatedPatientCodes(query, therapistID))
-}
-
-// scopeTreatmentsToTherapist limits a treatments query to the therapist's own
-// treatments plus the history of the patients they have treated.
-func scopeTreatmentsToTherapist(query *gorm.DB, therapistID uint) *gorm.DB {
-	return query.Where("(treatments.therapist_id = ? OR treatments.patient_code IN (?))",
-		therapistID, treatedPatientCodes(query, therapistID))
-}
-
 // therapistHasTreatedPatient reports whether the therapist has a treatment
 // with the given patient.
 func therapistHasTreatedPatient(db *gorm.DB, therapistID uint, patientCode string) (bool, error) {
