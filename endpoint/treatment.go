@@ -26,11 +26,9 @@ type treatmentQueryParams struct {
 	limit       int
 	offset      int
 	therapistID int
-	// scopeTherapistID, when set, limits results to what that therapist may see.
-	scopeTherapistID uint
-	keyword          string
-	groupByDate      string
-	jakartaLoc       *time.Location
+	keyword     string
+	groupByDate string
+	jakartaLoc  *time.Location
 }
 
 func validateTreatmentID(c *gin.Context) (string, bool) {
@@ -178,9 +176,6 @@ func fetchTreatments(db *gorm.DB, params treatmentQueryParams) ([]model.ListTrea
 	query = applyPagination(query, params.limit, params.offset)
 	query = applyKeywordFilter(query, params.keyword)
 	query = applyTherapistFilter(query, params.therapistID)
-	if params.scopeTherapistID != 0 {
-		query = scopeTreatmentsToTherapist(query, params.scopeTherapistID)
-	}
 	query = applyDateFilter(query, params.groupByDate, params.jakartaLoc)
 
 	if err := query.Find(&treatments).Error; err != nil {
@@ -191,9 +186,6 @@ func fetchTreatments(db *gorm.DB, params treatmentQueryParams) ([]model.ListTrea
 	countQuery := buildCountQuery(db, params.keyword)
 	countQuery = applyKeywordFilter(countQuery, params.keyword)
 	countQuery = applyTherapistFilter(countQuery, params.therapistID)
-	if params.scopeTherapistID != 0 {
-		countQuery = scopeTreatmentsToTherapist(countQuery, params.scopeTherapistID)
-	}
 	countQuery = applyDateFilter(countQuery, params.groupByDate, params.jakartaLoc)
 
 	if err := countQuery.Count(&totalTreatments).Error; err != nil {
@@ -300,15 +292,6 @@ func ListTreatments(c *gin.Context) {
 		keyword:     c.Query("keyword"),
 		groupByDate: c.Query("group_by_date"),
 		jakartaLoc:  jakartaLoc,
-	}
-
-	scopeID, isTherapist, err := callerTherapistID(c, db)
-	if isTherapist {
-		if err != nil {
-			handleSessionError(c, err)
-			return
-		}
-		params.scopeTherapistID = scopeID
 	}
 
 	if c.Query("filter_by_therapist") == "true" {

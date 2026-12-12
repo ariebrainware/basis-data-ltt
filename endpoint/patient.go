@@ -149,12 +149,7 @@ func ListPatients(c *gin.Context) {
 		return
 	}
 
-	scoped, ok := scopePatientsForCaller(c, db)
-	if !ok {
-		return
-	}
-
-	patients, totalPatient, err := fetchPatients(scoped, query)
+	patients, totalPatient, err := fetchPatients(db, query)
 	if err != nil {
 		util.CallServerError(c, util.APIErrorParams{
 			Msg: "Failed to retrieve patients",
@@ -566,6 +561,9 @@ func UpdatePatient(c *gin.Context) {
 	if err != nil {
 		return
 	}
+	if err := ensureCallerMayEditPatient(c, db, existingPatient); err != nil {
+		return
+	}
 
 	mergeUpdatePatient(&existingPatient, req)
 
@@ -711,31 +709,13 @@ func getPatientByID(c *gin.Context, db *gorm.DB) (string, model.Patient, error) 
 		return "", model.Patient{}, err
 	}
 
-	if err := ensureCallerMayAccessPatient(c, db, patient); err != nil {
-		return "", model.Patient{}, err
-	}
-
 	return id, patient, nil
 }
 
-// scopePatientsForCaller limits a patients query to what the caller may see.
-// Therapists only see the patients they have treated.
-func scopePatientsForCaller(c *gin.Context, db *gorm.DB) (*gorm.DB, bool) {
-	therapistID, isTherapist, err := callerTherapistID(c, db)
-	if !isTherapist {
-		return db, true
-	}
-	if err != nil {
-		handleSessionError(c, err)
-		return nil, false
-	}
-	// Session makes the scoped handle safe to reuse for both the list and the count.
-	return scopePatientsToTherapist(db.Model(&model.Patient{}), therapistID).Session(&gorm.Session{}), true
-}
-
-// ensureCallerMayAccessPatient refuses a therapist access to a patient they
-// have never treated. It responds to the client itself when it returns an error.
-func ensureCallerMayAccessPatient(c *gin.Context, db *gorm.DB, patient model.Patient) error {
+// ensureCallerMayEditPatient refuses a therapist edits to a patient they have
+// never treated. Therapists may read every patient (issue #338), but only update
+// their own. It responds to the client itself when it returns an error.
+func ensureCallerMayEditPatient(c *gin.Context, db *gorm.DB, patient model.Patient) error {
 	therapistID, isTherapist, err := callerTherapistID(c, db)
 	if !isTherapist {
 		return nil

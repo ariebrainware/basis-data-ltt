@@ -44,10 +44,6 @@ func DownloadSignature(c *gin.Context) {
 		util.CallServerError(c, util.APIErrorParams{Msg: "Failed to load signature", Err: err})
 		return
 	}
-	if err := ensureCallerMayAccessPatient(c, db, patient); err != nil {
-		return
-	}
-
 	path, err := resolveAttachmentPath(signatureDir, name)
 	if err != nil {
 		notFound()

@@ -40,7 +40,7 @@ func TestDownloadSignature(t *testing.T) {
 		{"/admin/uploads/signatures/sig_b.png", http.StatusOK},
 		{"/admin/uploads/signatures/orphan.png", http.StatusNotFound}, // not linked to a patient
 		{"/admin/uploads/signatures/..%2Fx.png", http.StatusNotFound}, // router never matches a traversal
-		{"/ther/uploads/signatures/sig_b.png", http.StatusBadRequest}, // therapist A never treated P-B
+		{"/ther/uploads/signatures/sig_b.png", http.StatusOK},         // therapists may read any patient (#338)
 	}
 	for _, tc := range cases {
 		// The helper's JSON decode error is ignored: the PNG and gin's plain
