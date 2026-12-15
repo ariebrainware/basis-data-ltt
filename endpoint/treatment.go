@@ -12,6 +12,7 @@ import (
 	"github.com/ariebrainware/basis-data-ltt/util"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // treatmentUserError represents a user-facing (HTTP 400) error in treatment operations.
@@ -322,20 +323,55 @@ func ListTreatments(c *gin.Context) {
 	})
 }
 
-func checkDuplicateTreatment(c *gin.Context, db *gorm.DB, date string, patientCode string) bool {
-	var existingTreatment model.Treatment
-	if err := db.Where("treatment_date = ? AND patient_code = ?", date, patientCode).First(&existingTreatment).Error; err == nil {
-		util.CallUserError(c, util.APIErrorParams{
-			Msg: "Treatment with this date already exists for this patient",
-			Err: fmt.Errorf("duplicate treatment date"),
-		})
-		return false
+// lockPatientForTreatment locks the patient's row for the rest of the
+// transaction, so that two requests creating a treatment for the same patient
+// (a double click, a retried request) run one after the other instead of both
+// passing the duplicate check before either has inserted. Several patients may
+// share one code, so it always locks the oldest live one.
+func lockPatientForTreatment(tx *gorm.DB, patientCode string) error {
+	var patient model.Patient
+	err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+		Where("patient_code = ? AND deleted_at IS NULL", patientCode).
+		Order("id ASC").
+		First(&patient).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return &treatmentUserError{msg: "Patient not found"}
 	}
-	return true
+	return err
 }
+
+// ensureNoDuplicateTreatment fails when the patient already has a live
+// treatment at this date and time. excludeID skips the treatment being edited.
+// It is a locking read so it sees rows other transactions have just committed.
+func ensureNoDuplicateTreatment(tx *gorm.DB, date, patientCode string, excludeID uint) error {
+	query := tx.Model(&model.Treatment{}).
+		Clauses(clause.Locking{Strength: "UPDATE"}).
+		Where("treatment_date = ? AND patient_code = ?", date, patientCode)
+	if excludeID != 0 {
+		query = query.Where("id <> ?", excludeID)
+	}
+	var existing model.Treatment
+	err := query.First(&existing).Error
+	if err == nil {
+		return &treatmentUserError{msg: duplicateTreatmentMsg}
+	}
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil
+	}
+	return err
+}
+
+const duplicateTreatmentMsg = "Treatment with this date already exists for this patient"
 
 func createTreatmentAndTransaction(c *gin.Context, db *gorm.DB, req model.TreatementRequest) error {
 	return db.Transaction(func(tx *gorm.DB) error {
+		if err := lockPatientForTreatment(tx, req.PatientCode); err != nil {
+			return err
+		}
+		if err := ensureNoDuplicateTreatment(tx, req.TreatmentDate, req.PatientCode, 0); err != nil {
+			return err
+		}
+
 		therapistID, err := resolveTherapistID(c, tx, req)
 		if err != nil {
 			return &treatmentUserError{msg: err.Error()}
@@ -420,27 +456,8 @@ func CreateTreatment(c *gin.Context) {
 		return
 	}
 
-	// Ensure the patient exists before proceeding
-	var patient model.Patient
-	if err := db.Where("patient_code = ? AND deleted_at IS NULL", req.PatientCode).First(&patient).Error; err != nil {
-		if err == gorm.ErrRecordNotFound {
-			util.CallUserError(c, util.APIErrorParams{
-				Msg: "Patient not found",
-				Err: err,
-			})
-			return
-		}
-		util.CallServerError(c, util.APIErrorParams{
-			Msg: "Database error",
-			Err: err,
-		})
-		return
-	}
-
-	if !checkDuplicateTreatment(c, db, req.TreatmentDate, req.PatientCode) {
-		return
-	}
-
+	// The patient lookup and the duplicate check run inside the transaction,
+	// under a lock on the patient row; see lockPatientForTreatment.
 	if err := createTreatmentAndTransaction(c, db, req); err != nil {
 		var ue *treatmentUserError
 		if errors.As(err, &ue) {
@@ -460,6 +477,31 @@ func CreateTreatment(c *gin.Context) {
 	util.CallSuccessOK(c, util.APISuccessParams{
 		Msg:  "Treatment created successfully",
 		Data: nil,
+	})
+}
+
+// updateTreatmentRecord applies updates to a treatment. When the date or the
+// patient changes it first checks, under the same lock CreateTreatment takes,
+// that the patient has no other treatment at that date and time.
+func updateTreatmentRecord(db *gorm.DB, existing *model.Treatment, updates model.Treatment) error {
+	date, patientCode := existing.TreatmentDate, existing.PatientCode
+	if updates.TreatmentDate != "" {
+		date = updates.TreatmentDate
+	}
+	if updates.PatientCode != "" {
+		patientCode = updates.PatientCode
+	}
+	if date == existing.TreatmentDate && patientCode == existing.PatientCode {
+		return db.Model(existing).Updates(updates).Error
+	}
+	return db.Transaction(func(tx *gorm.DB) error {
+		if err := lockPatientForTreatment(tx, patientCode); err != nil {
+			return err
+		}
+		if err := ensureNoDuplicateTreatment(tx, date, patientCode, existing.ID); err != nil {
+			return err
+		}
+		return tx.Model(existing).Updates(updates).Error
 	})
 }
 
@@ -546,7 +588,12 @@ func UpdateTreatment(c *gin.Context) {
 		}
 	}
 
-	if err := db.Model(existingTreatment).Updates(updates).Error; err != nil {
+	if err := updateTreatmentRecord(db, existingTreatment, updates); err != nil {
+		var ue *treatmentUserError
+		if errors.As(err, &ue) {
+			util.CallUserError(c, util.APIErrorParams{Msg: ue.msg, Err: err})
+			return
+		}
 		util.CallServerError(c, util.APIErrorParams{
 			Msg: "Failed to update treatment",
 			Err: err,
