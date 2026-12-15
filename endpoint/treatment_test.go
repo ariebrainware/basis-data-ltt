@@ -1,6 +1,7 @@
 package endpoint
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -369,6 +370,65 @@ func TestCreateTreatment_DuplicateEntry(t *testing.T) {
 
 	assertTreatmentErrorResponse(t, w, http.StatusBadRequest)
 	assert.NoError(t, err)
+}
+
+// Two patients sharing a code must not let a second treatment through at the
+// same date: the history page lists both, so it would show twice.
+func TestCreateTreatment_DuplicateEntry_SharedPatientCode(t *testing.T) {
+	r, db := setupTreatmentTest(t)
+
+	existing := createTestTreatment(db, t, "DUP002", 1)
+	second := model.Patient{FullName: "Second Patient", PatientCode: "DUP002", Email: fmt.Sprintf("dup2-%d@test.com", time.Now().UnixNano())}
+	assert.NoError(t, db.Create(&second).Error)
+
+	reqBody := buildTreatmentRequest(TreatmentRequestOpts{
+		PatientCode:   "DUP002",
+		TherapistID:   existing.TherapistID,
+		TreatmentDate: existing.TreatmentDate,
+	})
+	w, _, err := doRequestWithHandler(r, requestSpec{method: http.MethodPost, registerPath: "/treatment", requestPath: "/treatment", handler: CreateTreatment, body: reqBody})
+
+	assertTreatmentErrorResponse(t, w, http.StatusBadRequest)
+	assert.NoError(t, err)
+	var count int64
+	db.Model(&model.Treatment{}).Where("patient_code = ?", "DUP002").Count(&count)
+	assert.Equal(t, int64(1), count)
+}
+
+func TestEnsureNoDuplicateTreatment(t *testing.T) {
+	_, db := setupTreatmentTest(t)
+	treatment := createTestTreatment(db, t, "DUP003", 1)
+
+	err := ensureNoDuplicateTreatment(db, treatment.TreatmentDate, "DUP003", 0)
+	var ue *treatmentUserError
+	assert.True(t, errors.As(err, &ue), "expected a user error, got %v", err)
+
+	// The treatment being edited does not count as its own duplicate.
+	assert.NoError(t, ensureNoDuplicateTreatment(db, treatment.TreatmentDate, "DUP003", treatment.ID))
+	assert.NoError(t, ensureNoDuplicateTreatment(db, "2000-01-01 10:00", "DUP003", 0))
+}
+
+func TestUpdateTreatment_MoveOntoExistingDate_Rejected(t *testing.T) {
+	r, db := setupTreatmentTest(t)
+
+	first := createTestTreatment(db, t, "DUP004", 1)
+	second := createTestTreatment(db, t, "DUP004", 1)
+	assert.NoError(t, db.Model(&second).Update("treatment_date", "2000-01-01 10:00").Error)
+
+	reqBody := map[string]interface{}{"treatment_date": first.TreatmentDate}
+	w, _, err := doRequestWithHandler(r, requestSpec{method: http.MethodPatch, registerPath: "/treatment/:id", requestPath: fmt.Sprintf("/treatment/%d", second.ID), handler: UpdateTreatment, body: reqBody})
+
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+	assert.NoError(t, err)
+	var unchanged model.Treatment
+	db.First(&unchanged, second.ID)
+	assert.Equal(t, "2000-01-01 10:00", unchanged.TreatmentDate)
+
+	// Editing other fields while sending the same date still works.
+	assert.NoError(t, updateTreatmentRecord(db, &first, model.Treatment{TreatmentDate: first.TreatmentDate, Remarks: "same date"}))
+	var edited model.Treatment
+	db.First(&edited, first.ID)
+	assert.Equal(t, "same date", edited.Remarks)
 }
 
 func TestCreateTreatment_PatientNotFound(t *testing.T) {
