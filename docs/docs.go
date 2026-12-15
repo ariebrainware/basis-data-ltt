@@ -5044,6 +5044,7 @@ const docTemplate = `{
                     "example": 1
                 },
                 "token": {
+                    "description": "Token is set only when the request sends X-Auth-Mode: token.",
                     "type": "string",
                     "example": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
                 },
@@ -6221,11 +6222,21 @@ const docTemplate = `{
                 "id": {
                     "type": "integer"
                 },
+                "is_night_session": {
+                    "description": "IsNightSession is true when a night-shift therapist held the treatment at or after 17:00.",
+                    "type": "boolean",
+                    "example": false
+                },
                 "items": {
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/model.TransactionItem"
                     }
+                },
+                "night_session_bonus": {
+                    "description": "NightSessionBonus is the extra commission this transaction earns the therapist.",
+                    "type": "integer",
+                    "example": 0
                 },
                 "patient_name": {
                     "type": "string",
@@ -6441,6 +6452,11 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "is_approved": {
+                    "type": "boolean",
+                    "example": false
+                },
+                "night_shift": {
+                    "description": "NightShift marks therapists who take night sessions (treatments from 17:00)\nand earn the night session bonus. A pointer so a partial update that omits\nit leaves the stored value alone.",
                     "type": "boolean",
                     "example": false
                 },

@@ -50,4 +50,15 @@ type ListTreatementResponse struct {
 	HealthHistory  string `json:"health_history" gorm:"column:health_history" example:"Diabetes,Hypertension"`
 	SurgeryHistory string `json:"surgery_history" gorm:"column:surgery_history" example:"Appendectomy 2020"`
 	AttachmentPath string `json:"attachment_path" gorm:"column:attachment_path" example:"uploads/attachments/172468112_file.pdf"`
+	// TherapistNightShift is read from the therapists table to work out the night session bonus.
+	TherapistNightShift bool `json:"-" gorm:"column:therapist_night_shift"`
+	// IsNightSession is true when a night-shift therapist held the treatment at or after 17:00.
+	IsNightSession bool `json:"is_night_session" gorm:"-" example:"false"`
+	// NightSessionBonus is the extra commission this treatment earns the therapist.
+	NightSessionBonus int64 `json:"night_session_bonus" gorm:"-" example:"0"`
+}
+
+// ApplyNightSession fills IsNightSession and NightSessionBonus from the treatment time.
+func (r *ListTreatementResponse) ApplyNightSession() {
+	r.IsNightSession, r.NightSessionBonus = NightSessionBonusFor(r.TreatmentDate, r.TherapistNightShift)
 }
