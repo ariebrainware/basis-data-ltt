@@ -18,4 +18,8 @@ type Therapist struct {
 	Role        string `json:"role" gorm:"column:role" example:"Physical Therapist"`
 	IsApproved  bool   `json:"is_approved" gorm:"column:is_approved;default:false" example:"false"`
 	Commission  string `json:"commission" gorm:"column:commission;type:varchar(200)" example:"50000"`
+	// NightShift marks therapists who take night sessions (treatments from 17:00)
+	// and earn the night session bonus. A pointer so a partial update that omits
+	// it leaves the stored value alone.
+	NightShift *bool `json:"night_shift" gorm:"column:night_shift;not null;default:false" example:"false"`
 }

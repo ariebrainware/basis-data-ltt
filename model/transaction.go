@@ -31,6 +31,17 @@ type ListTransactionResponse struct {
 	PatientName   string `json:"patient_name" gorm:"column:patient_name" example:"John Doe"`
 	TreatmentDate string `json:"treatment_date" gorm:"column:treatment_date" example:"2025-01-15"`
 	TherapistName string `json:"therapist_name" gorm:"column:therapist_name" example:"Dr. John Smith"`
+	// TherapistNightShift is read from the therapists table to work out the night session bonus.
+	TherapistNightShift bool `json:"-" gorm:"column:therapist_night_shift"`
+	// IsNightSession is true when a night-shift therapist held the treatment at or after 17:00.
+	IsNightSession bool `json:"is_night_session" gorm:"-" example:"false"`
+	// NightSessionBonus is the extra commission this transaction earns the therapist.
+	NightSessionBonus int64 `json:"night_session_bonus" gorm:"-" example:"0"`
+}
+
+// ApplyNightSession fills IsNightSession and NightSessionBonus from the treatment time.
+func (r *ListTransactionResponse) ApplyNightSession() {
+	r.IsNightSession, r.NightSessionBonus = NightSessionBonusFor(r.TreatmentDate, r.TherapistNightShift)
 }
 
 // PaymentStatusSummary represents counts of transactions by payment status.

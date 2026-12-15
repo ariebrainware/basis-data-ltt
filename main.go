@@ -110,8 +110,18 @@ func initDB() (*gorm.DB, error) {
 func migrateAndSeed(db *gorm.DB) error {
 	applyDiseaseCodenameMigrationFix(db)
 
+	// Tag the default night-shift therapists only when the column is first added,
+	// so later changes made by admins are not overridden on restart.
+	addingNightShift := db.Migrator().HasTable(&model.Therapist{}) && !db.Migrator().HasColumn(&model.Therapist{}, "night_shift")
+
 	if err := db.AutoMigrate(&model.Patient{}, &model.Disease{}, &model.User{}, &model.Session{}, &model.Therapist{}, &model.Role{}, &model.Treatment{}, &model.Pricing{}, &model.Transaction{}, &model.PatientCode{}, &model.SecurityLog{}, &model.Item{}, &model.Employee{}, &model.EmployeeAttachment{}, &model.Expense{}, &model.Attendance{}, &model.Leave{}); err != nil {
 		return err
+	}
+
+	if addingNightShift {
+		if err := model.TagDefaultNightShiftTherapists(db); err != nil {
+			log.Printf("Warning: failed to tag night-shift therapists: %v", err)
+		}
 	}
 
 	runLegacyMigrations(db)

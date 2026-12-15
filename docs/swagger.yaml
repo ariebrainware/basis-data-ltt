@@ -51,6 +51,7 @@ definitions:
         example: 1
         type: integer
       token:
+        description: 'Token is set only when the request sends X-Auth-Mode: token.'
         example: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
         type: string
       user_id:
@@ -904,10 +905,20 @@ definitions:
         $ref: '#/definitions/gorm.DeletedAt'
       id:
         type: integer
+      is_night_session:
+        description: IsNightSession is true when a night-shift therapist held the
+          treatment at or after 17:00.
+        example: false
+        type: boolean
       items:
         items:
           $ref: '#/definitions/model.TransactionItem'
         type: array
+      night_session_bonus:
+        description: NightSessionBonus is the extra commission this transaction earns
+          the therapist.
+        example: 0
+        type: integer
       patient_name:
         example: John Doe
         type: string
@@ -1062,6 +1073,13 @@ definitions:
       id:
         type: integer
       is_approved:
+        example: false
+        type: boolean
+      night_shift:
+        description: |-
+          NightShift marks therapists who take night sessions (treatments from 17:00)
+          and earn the night session bonus. A pointer so a partial update that omits
+          it leaves the stored value alone.
         example: false
         type: boolean
       nik:

@@ -100,6 +100,7 @@ func buildTreatmentBaseQuery(db *gorm.DB) *gorm.DB {
 		Joins("LEFT JOIN patients ON patients.patient_code = treatments.patient_code AND patients.deleted_at IS NULL").
 		Select(`treatments.*,
 			therapists.full_name as therapist_name,
+			COALESCE(therapists.night_shift, false) as therapist_night_shift,
 			patients.full_name as patient_name,
 			patients.gender as gender,
 			patients.age as age,
@@ -180,6 +181,9 @@ func fetchTreatments(db *gorm.DB, params treatmentQueryParams) ([]model.ListTrea
 
 	if err := query.Find(&treatments).Error; err != nil {
 		return nil, 0, err
+	}
+	for i := range treatments {
+		treatments[i].ApplyNightSession()
 	}
 
 	// Build and execute count query (same filters, no pagination)

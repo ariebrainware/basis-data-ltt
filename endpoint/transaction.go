@@ -267,7 +267,7 @@ func ListTransactions(c *gin.Context) {
 
 	var transactions []model.ListTransactionResponse
 	txQuery := db.Model(&model.Transaction{}).
-		Select("transactions.*, patients.full_name as patient_name, treatments.treatment_date, therapists.full_name as therapist_name").
+		Select("transactions.*, patients.full_name as patient_name, treatments.treatment_date, therapists.full_name as therapist_name, COALESCE(therapists.night_shift, false) as therapist_night_shift").
 		Joins("LEFT JOIN treatments ON treatments.id = transactions.treatment_id AND treatments.deleted_at IS NULL").
 		Joins("LEFT JOIN patients ON patients.patient_code = treatments.patient_code AND patients.deleted_at IS NULL").
 		Joins("LEFT JOIN therapists ON therapists.id = transactions.therapist_id AND therapists.deleted_at IS NULL")
@@ -281,6 +281,9 @@ func ListTransactions(c *gin.Context) {
 		Find(&transactions).Error; err != nil {
 		util.CallServerError(c, util.APIErrorParams{Msg: "Failed to retrieve transactions", Err: err})
 		return
+	}
+	for i := range transactions {
+		transactions[i].ApplyNightSession()
 	}
 
 	// Calculate summary for the same filter scope as transaction list.

@@ -1128,3 +1128,48 @@ func TestDownloadAttachment_TherapistCannotReadReceipts(t *testing.T) {
 	assert.Equal(t, http.StatusOK, get("/transaction/attachment/"+receipt))
 	assert.Equal(t, http.StatusOK, get("/transaction/attachment/"+legacyReceipt))
 }
+
+func TestListTransactions_NightSessionBonus(t *testing.T) {
+	r, db := setupEndpointTest(t)
+
+	patient := model.Patient{FullName: "Patient Night", PatientCode: "TPN01", Email: "night-patient@example.com"}
+	assert.NoError(t, db.Create(&patient).Error)
+
+	nightShift := true
+	nightTherapist := model.Therapist{FullName: "Night Therapist", NIK: "NIK-NIGHT-1", Email: "night-1@example.com", NightShift: &nightShift}
+	dayTherapist := model.Therapist{FullName: "Day Therapist", NIK: "NIK-NIGHT-2", Email: "night-2@example.com"}
+	assert.NoError(t, db.Create(&nightTherapist).Error)
+	assert.NoError(t, db.Create(&dayTherapist).Error)
+
+	create := func(therapistID uint, date string) {
+		tr := model.Treatment{TreatmentDate: date, PatientCode: patient.PatientCode, TherapistID: therapistID, Issues: "x", Treatment: "y", NextVisit: "2026-03-20"}
+		assert.NoError(t, db.Create(&tr).Error)
+		assert.NoError(t, db.Create(&model.Transaction{TreatmentID: tr.ID, TherapistID: therapistID, Amount: 100000, PaymentStatus: "paid"}).Error)
+	}
+	create(nightTherapist.ID, "2026-03-10 18:00") // night session, eligible
+	create(nightTherapist.ID, "2026-03-10 10:00") // day session
+	create(dayTherapist.ID, "2026-03-10 19:00")   // night time, but not on the night shift
+
+	w, response, err := doRequestWithHandler(r, requestSpec{
+		method:       http.MethodGet,
+		registerPath: "/transaction",
+		requestPath:  "/transaction",
+		handler:      ListTransactions,
+	})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, w.Code)
+
+	got := map[string]float64{}
+	nights := map[string]bool{}
+	for _, raw := range response["data"].(map[string]interface{})["transactions"].([]interface{}) {
+		tx := raw.(map[string]interface{})
+		key := fmt.Sprintf("%v|%v", tx["therapist_name"], tx["treatment_date"])
+		got[key] = tx["night_session_bonus"].(float64)
+		nights[key] = tx["is_night_session"].(bool)
+	}
+	assert.Equal(t, float64(50000), got["Night Therapist|2026-03-10 18:00"])
+	assert.True(t, nights["Night Therapist|2026-03-10 18:00"])
+	assert.Zero(t, got["Night Therapist|2026-03-10 10:00"])
+	assert.Zero(t, got["Day Therapist|2026-03-10 19:00"])
+	assert.False(t, nights["Day Therapist|2026-03-10 19:00"])
+}
