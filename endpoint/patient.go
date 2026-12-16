@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/rand"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -17,6 +18,7 @@ import (
 	"github.com/ariebrainware/basis-data-ltt/util"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type listQuery struct {
@@ -224,26 +226,100 @@ func hasDuplicatePatientByNameAndPhone(db *gorm.DB, fullName string, phoneNumber
 	return false, nil
 }
 
-func buildPatientCode(tx *gorm.DB, fullName, requestedCode string) (string, error) {
+// errPatientCodeTaken is returned when a patient_code already belongs to
+// another live patient. Handlers answer it with a 400.
+var errPatientCodeTaken = errors.New("patient_code already registered")
+
+// errPatientDuplicate is returned when a live patient with the same name and
+// phone number already exists. Handlers answer it with a 400.
+var errPatientDuplicate = errors.New("patient already exists with same name and phone number")
+
+// maxPatientCodeSkips bounds how many taken numbers buildPatientCode steps over
+// when the counter lags behind codes that were typed in by hand.
+const maxPatientCodeSkips = 1000
+
+// forUpdate turns the next query into a locking read (SELECT ... FOR UPDATE).
+// MySQL then blocks other transactions that lock the same rows until this one
+// ends, and reads the latest committed data instead of the transaction
+// snapshot. SQLite has no row locks and its GORM driver drops the clause.
+func forUpdate(tx *gorm.DB) *gorm.DB {
+	return tx.Clauses(clause.Locking{Strength: "UPDATE"})
+}
+
+// patientCodePrefix returns the counter letter a patient code belongs to:
+// its first character, upper-cased, when that is a letter A-Z.
+func patientCodePrefix(code string) string {
+	if code == "" {
+		return ""
+	}
+	first := strings.ToUpper(code[:1])
+	if first < "A" || first > "Z" {
+		return ""
+	}
+	return first
+}
+
+// lockPatientCodeCounter locks the patient_codes row of a letter for the rest
+// of the transaction and returns it, or nil when the letter has no counter.
+//
+// Every write that gives a patient a code takes this lock first: creating a
+// patient (generated or typed-in code) and changing a code on update. That
+// serializes them per letter, so the check that a code is free and the write
+// that takes it cannot interleave with another request's. It must be the first
+// statement of the transaction, so later plain reads see what was committed
+// before the lock was granted.
+func lockPatientCodeCounter(tx *gorm.DB, prefix string) (*model.PatientCode, error) {
+	if prefix == "" {
+		return nil, nil
+	}
+	var counter model.PatientCode
+	err := forUpdate(tx).Where("alphabet = ?", prefix).Order("id DESC").First(&counter).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &counter, nil
+}
+
+// buildPatientCode returns the code for a new patient. A requested code is
+// used as given, after checking that no live patient holds it. Otherwise the
+// next number of the letter's counter is taken, stepping over numbers that a
+// typed-in code already holds, and the counter is advanced. The caller must
+// hold the counter lock (lockPatientCodeCounter) for prefix.
+func buildPatientCode(tx *gorm.DB, counter *model.PatientCode, prefix, requestedCode string) (string, error) {
 	if requestedCode != "" {
+		if err := ensurePatientCodeAvailable(tx, requestedCode, 0); err != nil {
+			return "", err
+		}
 		return requestedCode, nil
 	}
 
-	initials := getInitials(fullName)
-	var patientCodeTable model.PatientCode
-	if err := tx.Order("id DESC").Where("alphabet = ?", initials).First(&patientCodeTable).Error; err != nil {
-		if err == gorm.ErrRecordNotFound {
-			return "", fmt.Errorf("patient code not found")
-		}
-		return "", err
+	if counter == nil {
+		return "", fmt.Errorf("patient code not found")
 	}
 
-	newNumber := patientCodeTable.Number + 1
-	patientCode := fmt.Sprintf("%s%d", initials, newNumber)
-	if err := tx.Where("alphabet = ?", initials).Updates(&model.PatientCode{
-		Number:   newNumber,
-		Alphabet: initials,
-		Code:     patientCode,
+	newNumber := counter.Number
+	patientCode := ""
+	for i := 0; ; i++ {
+		if i == maxPatientCodeSkips {
+			return "", fmt.Errorf("no free patient code after %s%d", prefix, newNumber)
+		}
+		newNumber++
+		patientCode = fmt.Sprintf("%s%d", prefix, newNumber)
+		err := ensurePatientCodeAvailable(tx, patientCode, 0)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, errPatientCodeTaken) {
+			return "", err
+		}
+	}
+
+	if err := tx.Model(&model.PatientCode{}).Where("alphabet = ?", prefix).Updates(map[string]interface{}{
+		"number": newNumber,
+		"code":   patientCode,
 	}).Error; err != nil {
 		return "", err
 	}
@@ -251,12 +327,20 @@ func buildPatientCode(tx *gorm.DB, fullName, requestedCode string) (string, erro
 	return patientCode, nil
 }
 
-func ensurePatientCodeAvailable(tx *gorm.DB, patientCode string) error {
-	var existing model.Patient
-	if err := tx.Where("patient_code = ?", patientCode).First(&existing).Error; err == nil {
-		return fmt.Errorf("patient_code already registered")
-	} else if err != gorm.ErrRecordNotFound {
+// ensurePatientCodeAvailable returns errPatientCodeTaken when a live patient
+// other than excludeID holds patientCode. It is a locking read, so under MySQL
+// it sees rows committed after the transaction's snapshot.
+func ensurePatientCodeAvailable(tx *gorm.DB, patientCode string, excludeID uint) error {
+	query := forUpdate(tx).Model(&model.Patient{}).Where("patient_code = ?", patientCode)
+	if excludeID != 0 {
+		query = query.Where("id <> ?", excludeID)
+	}
+	var ids []uint
+	if err := query.Limit(1).Pluck("id", &ids).Error; err != nil {
 		return err
+	}
+	if len(ids) > 0 {
+		return errPatientCodeTaken
 	}
 	return nil
 }
@@ -459,6 +543,20 @@ func CreatePatient(c *gin.Context) {
 		if signaturePath != "" {
 			_ = os.Remove(signaturePath)
 		}
+		if errors.Is(err, errPatientCodeTaken) {
+			util.CallUserError(c, util.APIErrorParams{
+				Msg: "Patient code is already used by another patient",
+				Err: err,
+			})
+			return
+		}
+		if errors.Is(err, errPatientDuplicate) {
+			util.CallUserError(c, util.APIErrorParams{
+				Msg: "Patient already exists with same name and phone number",
+				Err: err,
+			})
+			return
+		}
 		util.CallServerError(c, util.APIErrorParams{
 			Msg: "Failed to create patient",
 			Err: err,
@@ -476,6 +574,7 @@ func CreatePatient(c *gin.Context) {
 // Returns normalized phone numbers or an error when payload is invalid.
 func prepareCreatePatient(req *createPatientRequest) ([]string, error) {
 	req.FullName = util.NormalizeName(req.FullName)
+	req.PatientCode = strings.TrimSpace(req.PatientCode)
 	normalizedPhones := normalizePhoneNumbers(req.PhoneNumber)
 	if req.FullName == "" || len(normalizedPhones) == 0 {
 		return nil, fmt.Errorf("invalid payload")
@@ -484,22 +583,31 @@ func prepareCreatePatient(req *createPatientRequest) ([]string, error) {
 }
 
 // createPatientInTx performs the DB operations inside a transaction.
+// It first locks the patient_codes row of the code's letter, so concurrent
+// creates for that letter (a double-submitted form included) run one at a
+// time: the second one then sees the first one's patient and code.
 func createPatientInTx(tx *gorm.DB, req createPatientRequest, normalizedPhones []string, signaturePath string) error {
-	// Re-check for duplicate patient inside the transaction to avoid race conditions.
-	duplicate, err := hasDuplicatePatientByNameAndPhone(tx, req.FullName, normalizedPhones)
+	prefix := getInitials(req.FullName)
+	if req.PatientCode != "" {
+		prefix = patientCodePrefix(req.PatientCode)
+	}
+	counter, err := lockPatientCodeCounter(tx, prefix)
+	if err != nil {
+		return err
+	}
+
+	// Re-check for duplicate patient inside the transaction, as a locking read
+	// so it sees patients committed while this request waited for the lock.
+	duplicate, err := hasDuplicatePatientByNameAndPhone(forUpdate(tx), req.FullName, normalizedPhones)
 	if err != nil {
 		return err
 	}
 	if duplicate {
-		return fmt.Errorf("patient already exists with same name and phone number")
+		return errPatientDuplicate
 	}
 
-	patientCode, err := buildPatientCode(tx, req.FullName, req.PatientCode)
+	patientCode, err := buildPatientCode(tx, counter, prefix, req.PatientCode)
 	if err != nil {
-		return err
-	}
-
-	if err := ensurePatientCodeAvailable(tx, patientCode); err != nil {
 		return err
 	}
 
@@ -565,6 +673,7 @@ func UpdatePatient(c *gin.Context) {
 		return
 	}
 
+	previousCode := existingPatient.PatientCode
 	mergeUpdatePatient(&existingPatient, req)
 
 	// Save signature if provided in the update request
@@ -594,7 +703,16 @@ func UpdatePatient(c *gin.Context) {
 		}
 	}
 
-	if err := db.Save(&existingPatient).Error; err != nil {
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		return savePatientInTx(tx, &existingPatient, previousCode)
+	}); err != nil {
+		if errors.Is(err, errPatientCodeTaken) {
+			util.CallUserError(c, util.APIErrorParams{
+				Msg: "Patient code is already used by another patient",
+				Err: err,
+			})
+			return
+		}
 		util.CallServerError(c, util.APIErrorParams{
 			Msg: "Failed to update patient",
 			Err: err,
@@ -606,6 +724,21 @@ func UpdatePatient(c *gin.Context) {
 		Msg:  "Patient updated",
 		Data: existingPatient,
 	})
+}
+
+// savePatientInTx saves an updated patient. When its code changed it first
+// takes the code's counter lock and checks that no other live patient holds
+// the new code, the same way createPatientInTx does.
+func savePatientInTx(tx *gorm.DB, patient *model.Patient, previousCode string) error {
+	if patient.PatientCode != previousCode {
+		if _, err := lockPatientCodeCounter(tx, patientCodePrefix(patient.PatientCode)); err != nil {
+			return err
+		}
+		if err := ensurePatientCodeAvailable(tx, patient.PatientCode, patient.ID); err != nil {
+			return err
+		}
+	}
+	return tx.Save(patient).Error
 }
 
 // mergeUpdatePatient merges non-zero/empty fields from req into existing.
@@ -637,8 +770,8 @@ func updatePatientIdentity(existing *model.Patient, req model.UpdatePatientReque
 	if req.FullName != "" {
 		existing.FullName = util.NormalizeName(req.FullName)
 	}
-	if req.PatientCode != "" {
-		existing.PatientCode = req.PatientCode
+	if code := strings.TrimSpace(req.PatientCode); code != "" {
+		existing.PatientCode = code
 	}
 	if req.Email != "" {
 		existing.Email = req.Email
