@@ -125,7 +125,7 @@ func parseOptionalEmployeeID(c *gin.Context) (uint, bool) {
 	if raw == "" {
 		return 0, true
 	}
-	v, err := strconv.ParseUint(raw, 10, 64)
+	v, err := strconv.ParseUint(raw, 10, strconv.IntSize)
 	if err != nil || v == 0 {
 		util.CallUserError(c, util.APIErrorParams{Msg: "Invalid employee_id", Err: fmt.Errorf("invalid employee_id %q", raw)})
 		return 0, false
