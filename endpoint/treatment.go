@@ -363,8 +363,9 @@ func ensureNoDuplicateTreatment(tx *gorm.DB, date, patientCode string, excludeID
 
 const duplicateTreatmentMsg = "Treatment with this date already exists for this patient"
 
-func createTreatmentAndTransaction(c *gin.Context, db *gorm.DB, req model.TreatementRequest) error {
-	return db.Transaction(func(tx *gorm.DB) error {
+func createTreatmentAndTransaction(c *gin.Context, db *gorm.DB, req model.TreatementRequest) (*model.Treatment, error) {
+	var treatment model.Treatment
+	err := db.Transaction(func(tx *gorm.DB) error {
 		if err := lockPatientForTreatment(tx, req.PatientCode); err != nil {
 			return err
 		}
@@ -389,7 +390,7 @@ func createTreatmentAndTransaction(c *gin.Context, db *gorm.DB, req model.Treate
 			return err
 		}
 
-		treatment := model.Treatment{
+		treatment = model.Treatment{
 			TreatmentDate: req.TreatmentDate,
 			PatientCode:   req.PatientCode,
 			TherapistID:   therapistID,
@@ -425,6 +426,10 @@ func createTreatmentAndTransaction(c *gin.Context, db *gorm.DB, req model.Treate
 
 		return nil
 	})
+	if err != nil {
+		return nil, err
+	}
+	return &treatment, nil
 }
 
 // CreateTreatment godoc
@@ -458,7 +463,8 @@ func CreateTreatment(c *gin.Context) {
 
 	// The patient lookup and the duplicate check run inside the transaction,
 	// under a lock on the patient row; see lockPatientForTreatment.
-	if err := createTreatmentAndTransaction(c, db, req); err != nil {
+	treatment, err := createTreatmentAndTransaction(c, db, req)
+	if err != nil {
 		var ue *treatmentUserError
 		if errors.As(err, &ue) {
 			util.CallUserError(c, util.APIErrorParams{
@@ -473,6 +479,8 @@ func CreateTreatment(c *gin.Context) {
 		}
 		return
 	}
+
+	notifyTreatmentCreated(db, treatment)
 
 	util.CallSuccessOK(c, util.APISuccessParams{
 		Msg:  "Treatment created successfully",

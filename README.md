@@ -90,6 +90,10 @@ REDIS_ADDR=localhost:6379
 REDIS_PASS=
 REDIS_DB=0
 
+# ltt-grpc gateway (optional): publishes a notification when a treatment is created
+QUEUE_GRPC_ADDR=localhost:50051
+QUEUE_GRPC_TOKEN=<same token as the ltt-grpc gateway>
+
 # TLS/HTTPS Configuration (optional, for production)
 ENABLE_TLS=false
 TLS_CERT_FILE=/path/to/cert.pem
