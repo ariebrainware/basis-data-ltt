@@ -19,6 +19,7 @@ import (
 	"github.com/ariebrainware/basis-data-ltt/endpoint"
 	"github.com/ariebrainware/basis-data-ltt/middleware"
 	"github.com/ariebrainware/basis-data-ltt/model"
+	"github.com/ariebrainware/basis-data-ltt/queue"
 	"github.com/ariebrainware/basis-data-ltt/util"
 	"github.com/gin-gonic/gin"
 	swaggerFiles "github.com/swaggo/files"
@@ -477,6 +478,12 @@ func initServices() {
 	} else {
 		log.Println("Redis initialization complete")
 	}
+
+	if err := queue.Init(os.Getenv("QUEUE_GRPC_ADDR"), os.Getenv("QUEUE_GRPC_TOKEN")); err != nil {
+		log.Printf("Warning: notifications are off: %v", err)
+	} else if !queue.Enabled() {
+		log.Println("Notifications are off: QUEUE_GRPC_ADDR is not set")
+	}
 }
 
 func waitForShutdown(srv *http.Server, cfg *config.Config, db *gorm.DB) {
@@ -490,6 +497,12 @@ func waitForShutdown(srv *http.Server, cfg *config.Config, db *gorm.DB) {
 	if err := srv.Shutdown(ctx); err != nil {
 		log.Printf("Server forced to shutdown: %v", err)
 	}
+
+	// Publishing takes milliseconds when ltt-queue is up. Do not hold the
+	// shutdown for long when it is down.
+	queueCtx, queueCancel := context.WithTimeout(ctx, 2*time.Second)
+	queue.Close(queueCtx)
+	queueCancel()
 
 	if sqlDB, err := db.DB(); err == nil {
 		if err := sqlDB.Close(); err != nil {
