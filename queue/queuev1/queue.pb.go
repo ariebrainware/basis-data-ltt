@@ -242,9 +242,9 @@ const file_ltt_queue_v1_queue_proto_rawDesc = "" +
 	"\x1aNOTIFICATION_CHANNEL_EMAIL\x10\x02\x12\x1d\n" +
 	"\x19NOTIFICATION_CHANNEL_PUSH\x10\x032z\n" +
 	"\fQueueService\x12j\n" +
-	"\x13PublishNotification\x12(.ltt.queue.v1.PublishNotificationRequest\x1a).ltt.queue.v1.PublishNotificationResponseB\xad\x01\n" +
+	"\x13PublishNotification\x12(.ltt.queue.v1.PublishNotificationRequest\x1a).ltt.queue.v1.PublishNotificationResponseB\xac\x01\n" +
 	"\x10com.ltt.queue.v1B\n" +
-	"QueueProtoP\x01Z;github.com/ariebrainware/ltt-queue/gen/ltt/queue/v1;queuev1\xa2\x02\x03LQX\xaa\x02\fLtt.Queue.V1\xca\x02\fLtt\\Queue\\V1\xe2\x02\x18Ltt\\Queue\\V1\\GPBMetadata\xea\x02\x0eLtt::Queue::V1b\x06proto3"
+	"QueueProtoP\x01Z:github.com/ariebrainware/ltt-grpc/gen/ltt/queue/v1;queuev1\xa2\x02\x03LQX\xaa\x02\fLtt.Queue.V1\xca\x02\fLtt\\Queue\\V1\xe2\x02\x18Ltt\\Queue\\V1\\GPBMetadata\xea\x02\x0eLtt::Queue::V1b\x06proto3"
 
 var (
 	file_ltt_queue_v1_queue_proto_rawDescOnce sync.Once

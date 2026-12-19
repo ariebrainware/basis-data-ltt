@@ -1,7 +1,8 @@
-// Package queue publishes notification jobs to ltt-queue over gRPC.
+// Package queue publishes notification jobs to ltt-queue through the ltt-grpc
+// gateway.
 //
 // The generated client in queuev1 is a copy of gen/ltt/queue/v1 from
-// https://github.com/ariebrainware/ltt-queue. Do not edit it here.
+// https://github.com/ariebrainware/ltt-grpc. Do not edit it here.
 package queue
 
 import (
