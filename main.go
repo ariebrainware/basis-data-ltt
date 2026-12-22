@@ -19,6 +19,8 @@ import (
 	"github.com/ariebrainware/basis-data-ltt/endpoint"
 	"github.com/ariebrainware/basis-data-ltt/middleware"
 	"github.com/ariebrainware/basis-data-ltt/model"
+	"github.com/ariebrainware/basis-data-ltt/notification"
+	"github.com/ariebrainware/basis-data-ltt/queue"
 	"github.com/ariebrainware/basis-data-ltt/util"
 	"github.com/gin-gonic/gin"
 	swaggerFiles "github.com/swaggo/files"
@@ -259,6 +261,7 @@ func registerAuthenticatedRoutes(r *gin.Engine, cfg *config.Config) {
 	registerEmployeeRoutes(auth)
 	registerExpenseRoutes(auth)
 	registerHRRoutes(auth)
+	registerNotificationRoutes(auth)
 
 	if cfg.AppEnv != "production" {
 		auth.GET("/debug/dbinfo", middleware.RequireRole(model.RoleAdmin), endpoint.DebugDBInfo)
@@ -400,6 +403,14 @@ func registerHRRoutes(auth *gin.RouterGroup) {
 	leave.DELETE("/:id", endpoint.DeleteLeave)
 }
 
+func registerNotificationRoutes(auth *gin.RouterGroup) {
+	notifications := auth.Group("/notifications")
+	notifications.GET("", endpoint.ListNotifications)
+	notifications.GET("/unread-count", endpoint.GetUnreadNotificationCount)
+	notifications.PATCH("/read-all", endpoint.MarkAllNotificationsRead)
+	notifications.PATCH("/:id/read", endpoint.MarkNotificationRead)
+}
+
 func createServer(cfg *config.Config, handler http.Handler) *http.Server {
 	address := fmt.Sprintf(":%d", cfg.AppPort)
 	return &http.Server{
@@ -477,6 +488,18 @@ func initServices() {
 	} else {
 		log.Println("Redis initialization complete")
 	}
+
+	if err := queue.Init(os.Getenv("QUEUE_GRPC_ADDR"), os.Getenv("QUEUE_GRPC_TOKEN")); err != nil {
+		log.Printf("Warning: notifications are off: %v", err)
+	} else if !queue.Enabled() {
+		log.Println("Notifications are off: QUEUE_GRPC_ADDR is not set")
+	}
+
+	if err := notification.Init(os.Getenv("NOTIFICATION_GRPC_ADDR"), os.Getenv("NOTIFICATION_GRPC_TOKEN")); err != nil {
+		log.Printf("Warning: notification service client is off: %v", err)
+	} else if !notification.Enabled() {
+		log.Println("Notification service client is off: NOTIFICATION_GRPC_ADDR is not set")
+	}
 }
 
 func waitForShutdown(srv *http.Server, cfg *config.Config, db *gorm.DB) {
@@ -490,6 +513,13 @@ func waitForShutdown(srv *http.Server, cfg *config.Config, db *gorm.DB) {
 	if err := srv.Shutdown(ctx); err != nil {
 		log.Printf("Server forced to shutdown: %v", err)
 	}
+
+	// Publishing takes milliseconds when ltt-queue is up. Do not hold the
+	// shutdown for long when it is down.
+	queueCtx, queueCancel := context.WithTimeout(ctx, 2*time.Second)
+	queue.Close(queueCtx)
+	queueCancel()
+	notification.Close()
 
 	if sqlDB, err := db.DB(); err == nil {
 		if err := sqlDB.Close(); err != nil {
