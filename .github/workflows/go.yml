@@ -22,7 +22,7 @@ permissions:
 
 jobs:
   dev_deploy:
-    runs-on: [evolto3-be-runner]
+    runs-on: [ltt-be-runner]
     timeout-minutes: 15
     if: github.ref == 'refs/heads/dev'
     steps:
@@ -99,9 +99,11 @@ jobs:
           --env=REDIS_ADDR=${{ vars.REDIS_ADDR }} \
           --env=REDIS_PASS=${{ secrets.REDIS_PASS }} \
           --env=REDIS_DB=${{ vars.REDIS_DB }} \
+          --env=QUEUE_GRPC_ADDR=${{ vars.QUEUE_GRPC_ADDR }} \
+          --env=QUEUE_GRPC_TOKEN=${{ secrets.QUEUE_GRPC_TOKEN }} \
           ghcr.io/${{ github.repository_owner }}/basis-data-ltt:v1.0.dev-$SHORT_SHA
   prod_deploy:
-    runs-on: [evolto3-be-runner]
+    runs-on: [ltt-be-runner]
     timeout-minutes: 15
     if: github.ref == 'refs/heads/main'
     steps:
@@ -175,6 +177,8 @@ jobs:
           --env=REDIS_ADDR=${{ vars.REDIS_ADDR }} \
           --env=REDIS_PASS=${{ secrets.REDIS_PASS }} \
           --env=REDIS_DB=${{ vars.REDIS_DB }} \
+          --env=QUEUE_GRPC_ADDR=${{ vars.QUEUE_GRPC_ADDR }} \
+          --env=QUEUE_GRPC_TOKEN=${{ secrets.QUEUE_GRPC_TOKEN }} \
           ghcr.io/${{ github.repository_owner }}/basis-data-ltt:v1.0.prod-$SHORT_SHA
 
   publish:
